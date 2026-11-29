@@ -519,7 +519,7 @@
     const addr = topupAddr(book);
     const note = book === "LIVE"
       ? "That book was removed. Fund the LIVE auto wallet to trade on-chain."
-      : "Send SOL on Solana to this auto-bot wallet. The desk will not move funds for you. Only send what you can lose.";
+      : "Send SOL (default) or USDC on Solana to this auto-bot wallet. The desk will not move funds for you. Only send what you can lose.";
     return `<div class="topup live">
       <div class="topup-row"><span class="topup-label">Top up</span></div>
       <div class="addr" id="topupaddr" title="${esc(addr)}">${esc(addr || "not set")}</div>
@@ -3302,6 +3302,7 @@
       <div class="card"><h3>Auto-trading bot</h3>
         <div class="kv"><span>${onp} ${mode}</span><span class="ter">${b.killing ? "killing…" : ""}</span></div>
         ${kv("Wallet SOL", esc(sol(b.sol_balance)))}
+        ${b.usdc_balance != null ? kv("Wallet USDC", esc((() => { const u = Number(b.usdc_balance).toFixed(2) + " USDC"; return b.usdc_sol != null ? u + " · " + sol(b.usdc_sol) : u; })())) : ""}
         ${b.mode === "DRY" ? kv("DRY book start", esc(sol(b.dry_start_sol))) : ""}
         ${kv("Wallet today", esc(pctS(d.loss_pct == null ? null : -d.loss_pct)), cls(d.loss_pct == null ? null : -d.loss_pct))}
         ${kv("Realized today", esc(solZ(b.realized_today_sol)), cls(b.realized_today_sol))}
@@ -3314,7 +3315,7 @@
       ${trailBar("paper_bot")}
       <div class="card"><h3>Top up · LIVE wallet</h3><div class="addr" id="botaddr" title="${esc(b.address || "")}">${esc(b.address || "not created")}</div>
         ${b.address ? '<div class="botbtns"><button type="button" class="mbtn" id="botcopy">Copy address</button>' + ext("https://solscan.io/account/" + b.address, "Solscan", "mbtn") + "</div>" : ""}
-        <div class="s wrap ter" style="margin-top:8px">Send SOL (Solana network) to this address to fund the live auto bot. Only send what you can lose. The desk will not move funds for you. Withdraw opens Telegram and sends only to your Phantom${b.owner_address ? " <span class=\"addr inline\">" + esc(shortAddr(b.owner_address)) + "</span>" : ""}; the destination cannot be changed.</div></div>
+        <div class="s wrap ter" style="margin-top:8px">Send SOL (default) or USDC on Solana to this address to fund the live auto bot. Only send what you can lose. The desk will not move funds for you. Withdraw opens Telegram and sends only to your Phantom${b.owner_address ? " <span class=\"addr inline\">" + esc(shortAddr(b.owner_address)) + "</span>" : ""}; the destination cannot be changed.</div></div>
       ${trailBar("live_auto")}
       <div class="sh"><h2>Open positions</h2></div><div class="list">${pos || '<div class="empty">No open bot coins</div>'}</div>
       <div class="sh"><h2>Trades</h2></div><div class="list">${trades || '<div class="empty">No bot trades yet</div>'}</div>
