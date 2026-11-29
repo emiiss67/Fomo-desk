@@ -518,7 +518,7 @@
     }
     const addr = topupAddr(book);
     const note = book === "LIVE"
-      ? "FOMO is read-only here. Send SOL yourself if you want to fund that account. The desk will not move FOMO funds."
+      ? "That book was removed. Fund the LIVE auto wallet to trade on-chain."
       : "Send SOL on Solana to this auto-bot wallet. The desk will not move funds for you. Only send what you can lose.";
     return `<div class="topup live">
       <div class="topup-row"><span class="topup-label">Top up</span></div>
@@ -1001,7 +1001,7 @@
 
   // ---------- shared pieces ----------
   function navbar(extra) {
-    const handle = S.account && S.account.fomo_handle;
+    const handle = null;
     const unread = unreadCount() > 0;
     return `<div class="navbar">
       <a class="iconbtn" href="#/account" aria-label="Account"><span class="avatar">${esc((handle || "G")[0].toUpperCase())}</span></a>
@@ -1064,7 +1064,7 @@
       return `<div class="acard">${head}<div class="stat">${numOrDash(a.trades)} trades</div>
         <div class="sub">${l && l.sizeUsd != null ? money(l.sizeUsd) : "—"} · ${a.stack_pct == null ? "—" : a.stack_pct + "% of stack"}</div>
         <div class="bar"><i id="execbar" style="width:${filled ? 100 : 0}%"></i></div>
-        <div class="foot"><span id="exectxt" class="${filled ? "green" : "sec"}">${l ? (filled ? "✓ Filled " + money(l.sizeUsd) : (l.status === "sent" ? "Put " + money(l.sizeUsd) + " on FOMO" : esc(l.status))) : "No signal yet"}</span>
+        <div class="foot"><span id="exectxt" class="${filled ? "green" : "sec"}">${l ? (filled ? "✓ Filled " + money(l.sizeUsd) : (l.status === "sent" ? "Ticket " + money(l.sizeUsd) : esc(l.status))) : "No signal yet"}</span>
         <span class="sec" style="margin-left:auto">${l ? `<a href="${coinHref(l.mint)}" class="cl">${logo(l.name, l.logo, 18)} ${esc(l.name)}</a>` : ""}</span></div></div>`;
     }
     if (a.name !== "risk" && !a.pills) {
@@ -1299,7 +1299,7 @@
         `<div class="card gut" style="margin-top:16px"><div class="vt">Waiting for the desk</div>
          <div class="vs">Scanning on the desk. If every hard check passes, the auto bot buys it (manual pick).</div>
          ${start ? `<a class="cta" href="${esc(start)}" target="_blank" rel="noopener">Scan now in Telegram</a>` : ""}
-         ${link ? `<a class="cta" style="margin-top:8px" href="${esc(link)}" target="_blank" rel="noopener">Buy on FOMO</a>` : ""}
+         ${link ? `<a class="cta" style="margin-top:8px" href="${esc(link)}" target="_blank" rel="noopener">Open</a>` : ""}
         </div>`;
       return { html, after() { bindScanForm(); startScanPoll(mint); } };
     }
@@ -1333,8 +1333,8 @@
          <div class="s sec">${esc(buyText)}</div></div>
        <div class="list" id="lrows">${rows}</div>
        <div class="spacer"></div>
-       ${link ? `<a class="cta" href="${esc(link)}" target="_blank" rel="noopener">Buy on FOMO</a>` : ""}
-       ${link ? `<a class="cta" style="margin-top:8px;opacity:.9" href="${esc(link)}" target="_blank" rel="noopener">Add on FOMO</a>` : ""}`;
+       ${link ? `<a class="cta" href="${esc(link)}" target="_blank" rel="noopener">Open</a>` : ""}
+       ${link ? `<a class="cta" style="margin-top:8px;opacity:.9" href="${esc(link)}" target="_blank" rel="noopener">Open</a>` : ""}`;
     return { html, after() { bindScanForm(); startScanPoll(mint); } };
   }
   // 2026-11-19 owner Hold: the same signed-upload request path as the Scan box, with an action.
@@ -1510,9 +1510,9 @@
     const heroLabel = missesOn ? "Misses tonight"
       : book === "live_auto" ? "LIVE auto bot"
       : book === "paper_bot" ? "Copy bot"
-      : book === "LIVE" ? "LIVE FOMO stack"
+      : book === "LIVE" ? "Legacy desk stack"
       : (st.mode === "LIVE" ? "PAPER shadow stack" : "Desk PAPER stack");
-    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["LIVE","LIVE FOMO"],["PAPER",paperLabel],["misses","Misses"]].map(([id, label]) =>
+    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["LIVE","Legacy desk"],["PAPER",paperLabel],["misses","Misses"]].map(([id, label]) =>
       `<button type="button" data-book="${id}" class="${id === book ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`;
     const missRows = (st.misses || []).map(missRow).join("");
     const rows = ((S.activity[0] && S.activity[0].rows) || []).slice(0, 5);
@@ -1560,7 +1560,7 @@
         const start = rng.start != null ? rng.start : (ch && (ch.start_value != null ? ch.start_value : ch.start_sol));
         const fmtBal = rng.unit === "SOL" ? (v => v == null || !isFinite(v) ? "—" : Number(v).toFixed(4) + " SOL") : money;
         const empty = rng.empty || !(rng.points || []).length
-          ? (book === "LIVE" ? "No LIVE FOMO balance history for this range" :
+          ? (book === "LIVE" ? "No legacy desk balance history for this range" :
              book === "live_auto" ? "No LIVE auto-bot balance history for this range" :
              book === "paper_bot" ? "No Copy bot balance history for this range" :
              "No balance history for this range")
@@ -1766,7 +1766,7 @@
         <div class="mbtns"><a class="mbtn${slGo ? "" : " off"}" id="slgo" ${slGo ? `href="${esc(slGo)}"` : ""} target="_blank" rel="noopener">Set SL</a>
           ${p.slPct != null && slOff ? `<a class="mbtn ghost" href="${esc(slOff)}" target="_blank" rel="noopener">Clear SL</a>` : ""}
           ${sell ? `<a class="mbtn sell" href="${esc(sell)}" target="_blank" rel="noopener">Sell now</a>` : ""}</div>
-        <div class="s wrap">Drag the SL handle on the chart, or type a percent. Opens Telegram to save it. ${live ? "LIVE: a hit sends “hit TP/SL — sell on FOMO”; the desk never places orders." : "PAPER: a hit fills at the current price."} The risk agent's stop / trail stay on; whichever fires first wins.</div>
+        <div class="s wrap">Drag the SL handle on the chart, or type a percent. Opens Telegram to save it. ${"PAPER: a hit fills at the current price. LIVE auto (on-chain bot) uses the same exits."} The risk agent's stop / trail stay on; whichever fires first wins.</div>
       </div>`;
   }
   function bindManual(p, mint) {
@@ -1871,7 +1871,7 @@
   function reportCoinLink(c) {
     const name = reportLabel(c);
     const page = c && c.mint ? `<a class="cl" href="${coinHref(c.mint)}">${esc(name)}</a>` : esc(name);
-    return page + (c && c.link ? ext(c.link, `<span class="ter"> FOMO ›</span>`, "") : "");
+    return page + (c && c.link ? ext(c.link, `<span class="ter"> Open ›</span>`, "") : "");
   }
   function reportRow(r) {
     const pnl = r.pnl_usd, cls = pnl == null ? "ter" : pnl >= 0 ? "green" : "red";
@@ -1948,7 +1948,7 @@
       <div class="note">Mode ${esc(jev.analyst_mode || "—")} · tokens ${jev.input_tokens == null ? "—" : esc(jev.input_tokens)} · cost ${money(jev.cost_usd)}${jev.note ? " · " + esc(jev.note) : ""}</div>
       <div class="sh"><h2>X buzz API</h2></div>
       <div class="note">Coins ${xc.coins == null ? "—" : xc.coins} · counts ${xc.counts == null ? "—" : xc.counts} · posts ${xc.posts == null ? "—" : xc.posts} · cost ${money(xc.cost_usd)}</div>
-      ${r.signup_url ? `<div class="note">${ext(r.signup_url, "New to FOMO?", "link")}</div>` : ""}`;
+      ``;
     return { html, after() {} };
   }
 
@@ -1975,7 +1975,7 @@
       ${pumpCard(a.pump_indicator)}
       <div class="card"><div class="kv"><span>Take apart before buying</span><span class="switch ${a.auditor_enabled ? "on" : ""} locked"></span></div>
         <div class="note" style="padding:4px 0 0">Change it in Telegram: “set auditor enabled off” (asks twice).</div></div>
-      <div class="spacer"></div>${safeUrl(a.link) ? `<a class="cta" href="${esc(a.link)}" target="_blank" rel="noopener">Open on FOMO</a>` : ""}`;
+      <div class="spacer"></div>${safeUrl(a.link) ? `<a class="cta" href="${esc(a.link)}" target="_blank" rel="noopener">Open</a>` : ""}`;
     return { html, after() { runBeam(mint, a, present); } };
   }
   function runBeam(mint, a, present) {
@@ -2546,10 +2546,10 @@
         ${tile("v1", "1h volume", kfmt(c.stats.volume1h))}${tile("bs", "1h buys / sells", c.stats.buys1h == null ? "—" : c.stats.buys1h + " / " + dash(c.stats.sells1h))}</div>
       <div class="chg glass">${[["5m", c.stats.change5m], ["1h", c.stats.change1h], ["24h", c.stats.change24h]].map(([k, v]) =>
         `<div><span class="k">${k}</span><span class="${v == null ? "ter" : v >= 0 ? "green" : "red"}">${v == null ? "—" : sgn(v, 1)}</span></div>`).join("")}</div>
-      ${c.pendingBuy && (!p || c.pendingBuy.add) ? `<div class="card glass"><h3>${c.pendingBuy.add ? (c.pendingBuy.mode === "LIVE" ? "Put this much more on FOMO" : "Add") : (c.pendingBuy.mode === "LIVE" ? "Put this much on FOMO" : "Ticket")} · ${money(c.pendingBuy.sizeUsd)}</h3>
+      ${c.pendingBuy && (!p || c.pendingBuy.add) ? `<div class="card glass"><h3>${c.pendingBuy.add ? "Add" : "Ticket"} · ${money(c.pendingBuy.sizeUsd)}</h3>
           ${c.pendingBuy.sizeNative != null ? `<div class="kv"><span class="sec">${esc(c.pendingBuy.nativeSymbol || "SOL")}</span><span>${nqty(c.pendingBuy.sizeNative)} ${esc(c.pendingBuy.nativeSymbol || "")}</span></div>` : ""}
           <div class="kv"><span class="sec">Share of stack</span><span>${c.pendingBuy.stackPct == null ? "—" : c.pendingBuy.stackPct + "%"}</span></div>
-          <div class="s wrap">${c.pendingBuy.mode === "LIVE" ? (c.pendingBuy.add ? "Buy this extra amount inside FOMO, then tap Bought in Telegram. The Sell button stays for the open position." : "Buy this amount inside FOMO, then tap Bought in Telegram.") : (c.pendingBuy.add ? "This is how much the desk wants to add on this dip." : "This is how much the desk sized for this coin.")}</div></div>` : ""}
+          <div class="s wrap">${c.pendingBuy.add ? "This is how much the desk wants to add on this dip." : "This is how much the desk sized for this coin."}</div></div>` : ""}
       ${p ? `<div class="card glass poscard"><h3>Your position · ${esc(p.agent)}</h3>
           ${posPnlBlock(p, mint, c)}
           <div class="kv"><span class="sec">Entry${mcOn ? " MC" : ""}</span><span>${disp(p.entryPrice)}</span></div>
@@ -2687,8 +2687,7 @@
           <span class="seg"><span class="${a.mode === "PAPER" ? "on" : ""}">PAPER</span><span class="${a.mode === "LIVE" ? "on" : ""}">LIVE</span></span></div>
         <div class="row"><span class="main"><div class="t">Stack</div><div class="s wrap">${a.mode === "LIVE" ? "Set in Telegram: “stack 20”" : "PAPER balance, starts at " + money(a.paper_start_stack)}</div></span><span class="v">${money(a.stack)}</span></div>
         ${tc ? `<div class="row"><span class="main"><div class="s orange">${esc(tc)}</div></span></div>` : ""}
-        <div class="row">${ext(a.profile_url, `<span class="main"><div class="t">Your FOMO profile</div><div class="s">@${esc(a.fomo_handle)}</div></span><span class="ter">›</span>`, "row-in")}</div>
-        <button class="row" id="invite" style="width:100%;text-align:left"><span class="main"><div class="t">Invite a friend</div><div class="s">Share your FOMO invite link</div></span><span class="ter">›</span></button>
+        <div class="row"><span class="main"><div class="t">Trading</div><div class="s wrap">Desk fills are paper. On-chain spending is only the LIVE auto wallet once it is funded.</div></span></div>
       </div>
       <div class="grp">App</div>
       <div class="list">
@@ -2845,9 +2844,7 @@
       if (rst) rst.onclick = ev => { ev.preventDefault(); resetCustomColors(); };
       const inv = document.getElementById("invite");
       if (inv) inv.onclick = async () => {
-        const url = a.signup_url;
-        try { if (navigator.share) { await navigator.share({ title: "FOMO", url }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
-        try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch (e) { toast(url); }
+        toast("Invites were removed");
       };
       if (grp) { const el = document.getElementById("sec-" + grp); if (el) el.scrollIntoView(); }
     } };
@@ -3145,7 +3142,7 @@
         ${kv2("Timeout", esc(st.timeout_h) + "h")}
         ${st.sniper_max_trade_pct != null ? kv2("Snipe", `pullback ${esc(st.snipe_pullback_pct)}% below ${esc(st.snipe_high_window_min)}m high · wait ${esc(st.snipe_max_wait_min)}m · sniper cap ${esc(st.sniper_max_trade_pct)}% · ${esc(st.snipe_grace_min)}m grace, rug -${esc(st.snipe_rug_pct)}% / liq -${esc(st.snipe_liq_pull_pct)}%`) : ""}
       </div></div>
-      <div class="gut s wrap" style="margin-top:10px">Read-only. Change by Telegram (set …, strategy …, pause, resume). LIVE needs you to type LIVE in capitals; LIVE only sends FOMO links, it never places orders.</div>`;
+      <div class="gut s wrap" style="margin-top:10px">Read-only. Change by Telegram (set …, strategy …, pause, resume). Desk fills are paper. On-chain spending is only the LIVE auto wallet.</div>`;
   }
   function deskTab() {
     const d = S.desk;
