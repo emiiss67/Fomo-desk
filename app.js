@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 1, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v71";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v72";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -1121,7 +1121,11 @@
       for (const r of page.rows || []) if (r.mint === mint && r.logo) return r.logo;
     }
     for (const n of (S.state && S.state.new_coins) || []) if (n.mint === mint && n.logo) return n.logo;
-    return dsCdn(mint);
+    // owner-t478u: do not fall back to dd.dexscreener.com/ds-data/tokens/...png — most
+    // new pump coins have no Dex profile, the 404 just flashes a letter.
+    const hit = DS_INFO[mint];
+    if (hit && hit.logo) return hit.logo;
+    return null;
   }
   function markName(m) {
     const c = m.mint && S.coin[m.mint];
@@ -1508,6 +1512,7 @@
     const balTxt = missesOn ? String(bal) : (bk._unit === "sol" && bal != null ? Number(bal).toFixed(4) + " SOL" : money(bal));
     const odo = missesOn ? { html: esc(String(bal)), roll: false } : odometer(balTxt);
     const today = missesOn ? null : (bk.today_pct != null || (bk.balance != null) ? bk.today_pct : st.today_pct);
+    const todayPnl = missesOn ? null : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl);
     const mult = missesOn ? null : (bk.multiplier != null || (bk.balance != null) ? bk.multiplier : st.multiplier);
     const unpriced = missesOn ? 0 : (bk.balance_unpriced_positions != null ? bk.balance_unpriced_positions : st.balance_unpriced_positions);
     const ch = bookChart();
@@ -1530,7 +1535,7 @@
          <div class="today"><span class="sec">coins the executor passed on tonight</span></div>
          <div class="list misslist">${missRows || '<div class="empty">no data yet</div>'}</div>`
       : `<div class="bigrow"><span class="big odo glow" aria-label="${esc(money(bal))}">${odo.html}</span></div>
-         <div class="today"><span class="${today == null ? "sec" : today >= 0 ? "green" : "red"}">${today == null ? "—" : sgn(today)}</span><span class="sec">today</span>
+         <div class="today"><span class="${today == null && todayPnl == null ? "sec" : (today != null ? today : todayPnl) >= 0 ? "green" : "red"}">${today == null && todayPnl == null ? "—" : ((todayPnl != null ? ((todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl))) + " " : "") + (today == null ? "" : sgn(today))).trim()}</span><span class="sec">today</span>
          ${mult != null ? `<span class="pill mult">${Number(mult).toFixed(2)}×</span>` : ""}${unpriced ? `<span class="ter">${unpriced} position${unpriced > 1 ? "s" : ""} not priced yet</span>` : ""}</div>
         <div class="chartwrap"><canvas id="line"></canvas></div>
         <div class="ranges">${["LIVE", "1H", "4H", "1D", "1W", "ALL"].map(r => `<button data-range="${r}" class="${r === S.range ? "on" : ""}">${r}</button>`).join("")}</div>
@@ -2075,7 +2080,7 @@
         const liq = top ? +((top.liquidity || {}).usd) || 0 : 0;
         const mcap = top && top.marketCap != null ? +top.marketCap : (top && top.fdv != null ? +top.fdv : null);
         const price = top && top.priceUsd != null ? +top.priceUsd : null;
-        const logo = (top && ((top.info && top.info.imageUrl) || (top.baseToken && top.baseToken.logoURI))) || dsCdn(mint);
+        const logo = (top && ((top.info && top.info.imageUrl) || (top.baseToken && top.baseToken.logoURI))) || null;
         const info = { at: Date.now(), pair: top && top.pairAddress, liq, mcap: isFinite(mcap) ? mcap : null, price: isFinite(price) ? price : null, logo, failed: !top };
         DS_INFO[mint] = info;
         if (info.price != null) pushLiveTick(mint, info.price);
@@ -3754,7 +3759,7 @@
   if ("serviceWorker" in navigator && !LOCAL) {
     let swReload = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (swReload) return; swReload = true; location.reload(); });
-    navigator.serviceWorker.register("sw.js?v=71", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=72", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
