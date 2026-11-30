@@ -545,7 +545,7 @@
                      sig: real.slice(-5).map(c => c.c.toPrecision(5)).join(","), slot, fit, spanAll, spanVis };
     let lo = Math.min(...cs.map(c => c.l)), hi = Math.max(...cs.map(c => c.h));
     const extraLines = [];
-    if (exitLine != null && isFinite(exitLine)) extraLines.push({ id: "risk", price: exitLine, label: "SL (risk)", color: C.orange, dash: true });
+    if (exitLine != null && isFinite(exitLine)) extraLines.push({ id: "risk", price: exitLine, label: "Stop", color: C.orange, dash: true });
     if (entryLine != null && isFinite(entryLine)) extraLines.push({ id: "entry", price: entryLine, label: "Entry", color: C.cyan, drag: false });
     const lines = (opts.lines || []).filter(L => L && L.price != null && isFinite(L.price)).concat(
       opts.lines ? [] : extraLines

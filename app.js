@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 1, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v70";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v71";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -598,11 +598,19 @@
     return `${prefix || "sl_"}${id}_${whole}${dec ? "p" + dec : ""}_${part === "half" ? "half" : "all"}`;
   }
   const cssVar = (n, fb) => { try { const v = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); return v || fb; } catch (e) { return fb; } };
-  function linePctTxt(kind, source, pct) {
+  function linePctTxt(kind, source, pct, level, fmt) {
     const who = source === "you" ? "you" : "risk";
     const n = pct == null || !isFinite(+pct) ? null : +pct;
-    if (kind === "tp") return "TP (" + who + ")" + (n == null ? "" : " +" + n.toFixed(Math.abs(n) >= 10 ? 0 : 1) + "%");
-    if (kind === "sl") return "SL (" + who + ")" + (n == null ? "" : " " + n.toFixed(Math.abs(n) >= 10 ? 0 : 1) + "%");
+    const dec = v => Math.abs(v) >= 10 ? 0 : 1;
+    if (kind === "tp") return "TP (" + who + ")" + (n == null ? "" : " +" + n.toFixed(dec(n)) + "%");
+    if (kind === "sl") {
+      const px = (level != null && isFinite(+level) && fmt) ? fmt(level) : null;
+      const head = px ? "Stop " + px : "Stop";
+      if (n == null) return head;
+      // pct is 100 * (stop / entry - 1): above entry locks a win; below entry is risk.
+      if (n >= 0) return head + " · locks +" + n.toFixed(dec(n)) + "%";
+      return head + " · risk −" + Math.abs(n).toFixed(dec(n)) + "%";
+    }
     return kind;
   }
   function athFrom(c, list) {
@@ -625,20 +633,20 @@
     if (extra.exit != null && isFinite(extra.exit)) out.push({ id: "exit", kind: "exit", price: sx(extra.exit), label: "Exit", color: cssVar("--orange", "#ffb340"), drag: false, dash: true });
     const riskSl = snap && snap.sl_risk_price;
     const userSl = draft && draft.slPrice != null ? draft.slPrice : (snap && snap.sl_price);
-    const userSlPct = draft && draft.slPct != null ? draft.slPct : (snap && snap.sl_pct);
-    const riskPct = snap && snap.sl_risk_pct;
+    const riskPct = (entry && riskSl != null && isFinite(riskSl)) ? 100 * (riskSl / entry - 1) : (snap && snap.sl_risk_pct);
+    const slFmt = extra.fmt || (v => String(v));
     if (userSl != null && isFinite(userSl)) {
       if (riskSl != null && isFinite(riskSl) && Math.abs(riskSl - userSl) / Math.max(Math.abs(riskSl), 1e-18) > 0.002)
-        out.push({ id: "sl-risk", kind: "sl", price: sx(riskSl), label: linePctTxt("sl", "risk", riskPct), color: cssVar("--red", "#ff453a"), drag: false, source: "risk", dash: true });
-      const pct = userSlPct != null ? -Math.abs(+userSlPct) : (entry ? 100 * (userSl / entry - 1) : null);
-      out.push({ id: "sl", kind: "sl", price: sx(userSl), label: linePctTxt("sl", "you", pct), color: cssVar("--red", "#ff453a"), drag: true, source: "you" });
+        out.push({ id: "sl-risk", kind: "sl", price: sx(riskSl), label: linePctTxt("sl", "risk", riskPct, sx(riskSl), slFmt), color: cssVar("--red", "#ff453a"), drag: false, source: "risk", dash: true });
+      const pct = entry ? 100 * (userSl / entry - 1) : null;
+      out.push({ id: "sl", kind: "sl", price: sx(userSl), label: linePctTxt("sl", "you", pct, sx(userSl), slFmt), color: cssVar("--red", "#ff453a"), drag: true, source: "you" });
     } else if (riskSl != null && isFinite(riskSl)) {
-      out.push({ id: "sl", kind: "sl", price: sx(riskSl), label: linePctTxt("sl", "risk", riskPct), color: cssVar("--red", "#ff453a"), drag: true, source: "risk", dash: true });
+      out.push({ id: "sl", kind: "sl", price: sx(riskSl), label: linePctTxt("sl", "risk", riskPct, sx(riskSl), slFmt), color: cssVar("--red", "#ff453a"), drag: true, source: "risk", dash: true });
     }
     const userTp = draft && draft.tpPrice != null ? draft.tpPrice : (snap && snap.tp_price);
     const userTpPct = draft && draft.tpPct != null ? draft.tpPct : (snap && snap.tp_pct);
     if (userTp != null && isFinite(userTp)) {
-      out.push({ id: "tp", kind: "tp", price: sx(userTp), label: linePctTxt("tp", "you", userTpPct), color: cssVar("--green", "#00d35a"), drag: true, source: "you" });
+      out.push({ id: "tp", kind: "tp", price: sx(userTp), label: linePctTxt("tp", "you", userTpPct, sx(userTp), slFmt), color: cssVar("--green", "#00d35a"), drag: true, source: "you" });
     }
     return out.filter(L => L.price != null && isFinite(L.price));
   }
@@ -1519,7 +1527,7 @@
     const results = S.showSearch ? searchResults() : "";
     const heroBody = missesOn
       ? `<div class="bigrow"><span class="big glow" aria-label="${esc(String(bal))}">${odo.html}</span></div>
-         <div class="today"><span class="sec">passed coins not taken on LIVE</span></div>
+         <div class="today"><span class="sec">coins the executor passed on tonight</span></div>
          <div class="list misslist">${missRows || '<div class="empty">no data yet</div>'}</div>`
       : `<div class="bigrow"><span class="big odo glow" aria-label="${esc(money(bal))}">${odo.html}</span></div>
          <div class="today"><span class="${today == null ? "sec" : today >= 0 ? "green" : "red"}">${today == null ? "—" : sgn(today)}</span><span class="sec">today</span>
@@ -1604,8 +1612,9 @@
         + (pnl == null ? "" : " · " + money(pnl));
     }
     const reason = m.reason || m.status || "missed";
+    const book = m.mode ? String(m.mode) + " · " : "";
     return `<a class="row" href="${coinHref(m.mint)}">${logo(m.name || m.mint, m.logo, 40)}<span class="main"><div class="t">${esc(m.name || m.mint)}</div>
-      <div class="s wrap">${esc(reason)} · signal ${m.signalPrice == null ? "—" : nat(m.signalPrice)} → now ${m.priceNow == null ? "—" : nat(m.priceNow)} · ${esc(paperTxt)}</div></span>
+      <div class="s wrap">${esc(book + reason)} · signal ${m.signalPrice == null ? "—" : nat(m.signalPrice)} → now ${m.priceNow == null ? "—" : nat(m.priceNow)} · ${esc(paperTxt)}</div></span>
       <span class="v">${after == null ? '<span class="ter">—</span>' : `<span class="cpill ${after >= 0 ? "up" : "down"}">${sgn(after, 1)}</span>`}</span></a>`;
   }
   function pickNum(obj, keys) {
@@ -2356,22 +2365,40 @@
     return !!(m && m[1] === m[2] && +m[1] > 0);
   }
 
-  // header price: the newest real price we have (GeckoTerminal's last candle close if it is newer than the desk sample)
+  // Live price: DexScreener (refreshed ~1s while this coin is on screen) wins over a lagged
+  // GeckoTerminal candle close. GT / desk prints are fallbacks only when DexScreener has no print.
   function livePrice(mint, c, fallbackT) {
     const ticks = LIVE_TICKS[mint];
     const tick = ticks && ticks.length ? ticks[ticks.length - 1] : null;
     const ds = DS_INFO[mint] && !DS_INFO[mint].failed ? DS_INFO[mint] : null;
     const dsPx = tick ? tick.c : (ds && ds.price);
-    const dsT = tick ? tick.t : (ds && (ds.price_ts || (ds.at && ds.at / 1000)) || 0);
+    if (dsPx != null && isFinite(+dsPx) && +dsPx > 0) return +dsPx;
     const g = OHLC[ohlcKey(mint, c && c.age_h)], last = g && g.cs && g.cs.length ? g.cs[g.cs.length - 1] : null;
     const deskT = c && c.price_ts ? Date.parse(c.price_ts) / 1000 : (fallbackT || 0);
     const cand = [];
-    if (dsPx != null && isFinite(+dsPx)) cand.push({ t: dsT || Date.now() / 1000, c: +dsPx });
-    if (last) cand.push({ t: last.t || 0, c: last.c });
-    if (c && c.price != null && isFinite(+c.price)) cand.push({ t: deskT || 0, c: +c.price });
+    if (last && last.c != null && isFinite(+last.c) && +last.c > 0) cand.push({ t: last.t || 0, c: +last.c });
+    if (c && c.price != null && isFinite(+c.price) && +c.price > 0) cand.push({ t: deskT || 0, c: +c.price });
     if (!cand.length) return null;
     cand.sort((a, b) => b.t - a.t);
     return cand[0].c;
+  }
+  // Pin the forming candle to a live DexScreener (or fallback) print. Missing live price → leave candles as-is.
+  function applyLiveCandle(list, livePx, step, now) {
+    if (!list || !list.length || livePx == null || !isFinite(+livePx) || +livePx <= 0) return list;
+    const px = +livePx, stepS = (step > 0) ? step : 60;
+    const nowT = (now != null && isFinite(+now)) ? +now : Date.now() / 1000;
+    const t = Math.floor(nowT / stepS) * stepS;
+    const out = list.map(c => Object.assign({}, c));
+    const last = out[out.length - 1];
+    if (last.t >= t) {
+      last.c = px;
+      last.h = Math.max(last.h == null ? px : last.h, px);
+      last.l = Math.min(last.l == null ? px : last.l, px);
+      return out;
+    }
+    const o = last.c;
+    out.push({ t, o, h: Math.max(o, px), l: Math.min(o, px), c: px, vol: 0 });
+    return out;
   }
   function tfZoomKeys(mint) {
     const keys = [mint];
@@ -2520,8 +2547,15 @@
     const tile = (ic, k, v) => `<div class="tile"><svg viewBox="0 0 24 24">${IC[ic]}</svg><div class="k">${k}</div><div class="vv">${v}</div></div>`;
     // Market cap toggle: price readouts switch to implied market cap = currentMC * (thatPrice / currentPrice), constant
     // supply. No current MC or price = n/a, never a made-up number. Saved in localStorage.
-    const mcOn = mcMode(), curMC = c.stats.marketCap, curP = livePrice(mint, c) ?? c.price;
-    const fac = curMC != null && curP != null && curP > 0 && isFinite(curMC / curP) ? curMC / curP : null;
+    const dsLive = DS_INFO[mint] && !DS_INFO[mint].failed ? DS_INFO[mint] : null;
+    const curP = livePrice(mint, c) ?? c.price;
+    const fac = mcFactor(c, curP, {
+      mcap: dsLive && dsLive.mcap, mcapPrice: dsLive && dsLive.price,
+      entryMcap: p && (p.entryMcap != null ? p.entryMcap : p.entry_mcap),
+      entryPrice: p && (p.entryPrice != null ? p.entryPrice : p.entry_price)
+    });
+    const curMC = (fac != null && curP != null && curP > 0) ? curP * fac : ((dsLive && dsLive.mcap) || c.stats.marketCap || null);
+    const mcOn = mcMode();
     const disp = v => !mcOn ? price(v) : v == null || fac == null ? "n/a" : kfmt(v * fac);
     const mcTile = `<button type="button" class="tile tog${mcOn ? " on" : ""}" id="mctog" aria-pressed="${mcOn}"><svg viewBox="0 0 24 24">${IC.mc}</svg>
       <div class="k">Market cap <span class="tgl">${mcOn ? "showing MC · tap for price" : "tap to show MC"}</span></div><div class="vv">${kfmt(curMC)}</div></button>`;
@@ -2587,7 +2621,8 @@
       const wrap = document.getElementById("chartcard");
       if (wrap) wrap.classList.toggle("loading", !!(g && g.loading && !gt));
       const desk = mergeDeskLive(mint, deskCandles(c.candles, step), step);
-      const base = mergeCandles(gt, desk, step), k = mcOn ? fac : 1;
+      const livePx = livePrice(mint, c);
+      const base = applyLiveCandle(mergeCandles(gt, desk, step), livePx, step), k = mcOn ? fac : 1;
       const list = k == null ? [] : k === 1 ? base : base.map(q => ({ ...q, o: q.o * k, h: q.h * k, l: q.l * k, c: q.c * k }));
       const sc = v => v == null || k == null ? null : v * k;
       const rawList = k == null ? [] : list.map(q => {
@@ -2596,8 +2631,7 @@
       });
       const ath = athFrom(c, base);
       const draft = S.lineDraft[mint] || {};
-      const lines = (k == null) ? [] : posChartLines(p && p.entryPrice, p && p.open ? p.lines : null, p && p.open ? draft : {}, ath, sc, { exit: p && !p.open ? p.exitPrice : null });
-      const livePx = livePrice(mint, c);
+      const lines = (k == null) ? [] : posChartLines(p && p.entryPrice, p && p.open ? p.lines : null, p && p.open ? draft : {}, ath, sc, { exit: p && !p.open ? p.exitPrice : null, fmt: mcOn ? kfmt : price });
       const lastC = drawCoinChart(cv, rawList,
                         { loading: !!(c.pool || c.address) && (!g || g.loading) && !base.length, step, min: 1, fmt: mcOn ? kfmt : undefined,
                           lines, entryLine: null,
@@ -3368,16 +3402,7 @@
       tp_price: p.tp_pct != null && p.entry_price ? p.entry_price * (1 + p.tp_pct / 100) : null,
       tp_pct: p.tp_pct, sl_price: p.sl_pct != null && p.entry_price ? p.entry_price * (1 - p.sl_pct / 100) : null,
       sl_pct: p.sl_pct } : null);
-    const gtLast = (() => {
-      let best = null;
-      Object.keys(TFS).forEach(tf => {
-        const g = OHLC[p.mint + "|" + tf];
-        const last = g && g.cs && g.cs.length ? g.cs[g.cs.length - 1] : null;
-        if (last && (!best || last.t > best.t)) best = last;
-      });
-      return best;
-    })();
-    const liveP = (gtLast && gtLast.c) || (ds && ds.price) || coin.price || p.price;
+    const liveP = livePrice(p.mint, coin) || (ds && ds.price) || coin.price || p.price;
     const fac = mcFactor(coin, liveP, {
       mcap: ds && ds.mcap, mcapPrice: ds && ds.price,
       entryMcap: p.entry_mcap, entryPrice: p.entry_price
@@ -3482,7 +3507,8 @@
         gtWanted(coint);
         const tf = tfFor(p.mint, coint.age_h), step = (TFS[tf] || TFS["5m"])[2], g = OHLC[p.mint + "|" + tf], gt = g && g.cs && g.cs.length ? g.cs : null;
         const desk = mergeDeskLive(p.mint, deskCandles(coint.candles || [], step), step);
-        const base = mergeCandles(gt, desk, step);
+        const livePx = livePrice(p.mint, coint, desk.length ? desk[desk.length - 1].t : 0) || p.price;
+        const base = applyLiveCandle(mergeCandles(gt, desk, step), livePx, step);
         const k = mcOn ? fac : 1;
         const list = (k == null) ? [] : base.map(q => {
           const px = q.c, mc = (fac != null && px != null && isFinite(px)) ? px * fac : null;
@@ -3491,8 +3517,7 @@
         });
         const ath = athFrom(coint, base);
         const sc = v => (v == null || k == null) ? null : v * k;
-        const lines = posChartLines(p.entry_price, open ? snap : null, open ? draft : {}, ath, sc, { exit: open ? null : p.exit_price });
-        const livePx = livePrice(p.mint, coint, desk.length ? desk[desk.length - 1].t : 0) || p.price;
+        const lines = posChartLines(p.entry_price, open ? snap : null, open ? draft : {}, ath, sc, { exit: open ? null : p.exit_price, fmt: mcOn ? kfmt : price });
         const zkey = "bot:" + p.id;
         S.chartSlotBot = S.chartSlotBot || {};
         S.chartZoomUser = S.chartZoomUser || {};
@@ -3729,7 +3754,7 @@
   if ("serviceWorker" in navigator && !LOCAL) {
     let swReload = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => { if (swReload) return; swReload = true; location.reload(); });
-    navigator.serviceWorker.register("sw.js?v=66", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=71", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
