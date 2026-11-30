@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v74";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v75";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -428,13 +428,25 @@
     if (book === "misses") return null;
     if (book === "live_auto" || book === "paper_bot") {
       const ch = botBookChart(book) || {};
-      const usd = ch.value_usd, sol = ch.value_sol, px = ch.sol_usd;
-      const fiat = usd != null ? usd : (sol != null && px ? sol * px : null);
+      const snap = (S.state && S.state.books && S.state.books[book]) || {};
+      const sol = ch.value_sol != null ? ch.value_sol : snap.value_sol != null ? snap.value_sol : snap.balance;
+      const usd = ch.value_usd != null ? ch.value_usd : snap.value_usd;
+      const px = ch.sol_usd != null ? ch.sol_usd : snap.sol_usd;
+      const todayPct = ch.today_pct_sol != null ? ch.today_pct_sol : snap.today_pct_sol;
+      const todayPnlSol = ch.today_pnl_sol != null ? ch.today_pnl_sol : snap.today_pnl_sol;
+      const todayPnlUsd = ch.today_pnl_usd != null ? ch.today_pnl_usd : snap.today_pnl_usd;
+      const todayPnlEur = todayPnlUsd != null && hasEur() ? usdToEur(todayPnlUsd) : null;
+      const mult = ch.multiplier_sol != null ? ch.multiplier_sol : snap.multiplier_sol;
+      // Never fall back to the desk PAPER stack. Copy/LIVE auto are SOL books.
       return {
-        balance: (hasEur() && fiat != null) ? usdToEur(fiat) : (fiat != null ? fiat : sol),
-        today_pct: (hasEur() && ch.today_pct_usd != null) ? ch.today_pct_usd : (ch.today_pct_sol != null ? ch.today_pct_sol : ch.today_pct_usd),
-        multiplier: (hasEur() && ch.multiplier_usd != null) ? ch.multiplier_usd : (ch.multiplier_sol != null ? ch.multiplier_sol : ch.multiplier_usd),
-        _unit: (hasEur() && fiat != null) ? "eur" : (fiat != null ? "usd" : "sol")
+        balance: sol,
+        today_pct: todayPct,
+        today_pnl: todayPnlEur != null ? todayPnlEur : todayPnlUsd,
+        today_pnl_sol: todayPnlSol,
+        today_pnl_usd: todayPnlUsd,
+        multiplier: mult,
+        _unit: "sol",
+        sol_usd: px
       };
     }
     const st = S.state || {};
@@ -521,7 +533,7 @@
           <label class="topup-in">€<input id="topupin" type="number" inputmode="decimal" min="1" max="10000" step="1" value="${esc(String(amt))}" aria-label="Top up euros"></label>
           ${href ? `<a class="mbtn" id="topupgo" href="${esc(href)}" target="_blank" rel="noopener">Top up in Telegram</a>` : `<span class="mbtn ghost">Enter a euro amount</span>`}
         </div>
-        <div class="s wrap ter">Credits this paper book in euro, converted to SOL at the current rate. Shown as a top-up marker, not as profit.</div>
+        <div class="s wrap ter">${book === "paper_bot" ? "Credits the Copy bot DRY book in euro, converted to SOL at the current rate. Shown as a top-up marker, not as profit." : "Credits the Desk PAPER stack in euro, converted to SOL at the current rate. Shown as a top-up marker, not as profit."}</div>
       </div>`;
     }
     const addr = topupAddr(book);
@@ -977,6 +989,10 @@
         S.state = st; changedSomething = true;
         checkEvents();
         await loadRoute(first ? null : changed);
+      }
+      if (!S.bot && !S.botMissing && (route().name === "bot" || S.book === "live_auto" || S.book === "paper_bot")) {
+        try { S.bot = await get("bot.json"); S.botMissing = false; changedSomething = true; }
+        catch (e) { if (e.status) S.botMissing = true; else throw e; }
       }
       if (S.err) changedSomething = true;
       S.err = false; S.lastGood = new Date(); S.backoff = pollDelayS();
@@ -1525,17 +1541,17 @@
     if (LOCAL && QS.get("book")) S.book = QS.get("book");
     if (LOCAL && QS.get("range")) S.range = QS.get("range");
     if (!S.state) return loadingHome();
-    const st = S.state, book = activeBook(), missesOn = book === "misses", bk = bookSnap() || {};
-    const bal = missesOn ? (st.misses || []).length : (bk.balance != null ? bk.balance : st.balance);
-    const balTxt = missesOn ? String(bal) : (bk._unit === "sol" && bal != null ? Number(bal).toFixed(4) + " SOL" : money(bal));
+    const st = S.state, book = activeBook(), missesOn = book === "misses", autoBook = book === "live_auto" || book === "paper_bot", bk = bookSnap() || {};
+    const bal = missesOn ? (st.misses || []).length : (bk.balance != null ? bk.balance : (autoBook ? null : st.balance));
+    const balTxt = missesOn ? String(bal) : (autoBook || bk._unit === "sol") ? (bal != null ? Number(bal).toFixed(4) + " SOL" : "—") : money(bal);
     const odo = missesOn ? { html: esc(String(bal)), roll: false } : odometer(balTxt);
-    const today = missesOn ? null : (bk.today_pct != null || (bk.balance != null) ? bk.today_pct : st.today_pct);
-    const todayPnl = missesOn ? null : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl);
-    const mult = missesOn ? null : (bk.multiplier != null || (bk.balance != null) ? bk.multiplier : st.multiplier);
+    const today = missesOn ? null : (autoBook ? bk.today_pct : (bk.today_pct != null || (bk.balance != null) ? bk.today_pct : st.today_pct));
+    const todayPnl = missesOn ? null : (autoBook ? bk.today_pnl : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl));
+    const todayPnlSol = autoBook ? bk.today_pnl_sol : null;
+    const mult = missesOn ? null : (autoBook ? bk.multiplier : (bk.multiplier != null || (bk.balance != null) ? bk.multiplier : st.multiplier));
     const unpriced = missesOn ? 0 : (bk.balance_unpriced_positions != null ? bk.balance_unpriced_positions : st.balance_unpriced_positions);
     const ch = missesOn ? null : bookChart();
-    const autoBook = book === "live_auto" || book === "paper_bot";
-    const wantUnit = autoBook ? (hasEur() ? "eur" : "sol") : (hasEur() ? "eur" : "usd");
+    const wantUnit = book === "paper_bot" ? "sol" : autoBook ? (hasEur() ? "eur" : "sol") : (hasEur() ? "eur" : "usd");
     const rng = missesOn ? { points: [], empty: true, unit: "", start: null, marks: [] } : rangePoints(ch, S.range, wantUnit);
     const paperLabel = st.mode === "LIVE" ? "PAPER shadow" : "PAPER";
     const heroLabel = missesOn ? "Misses tonight"
@@ -1554,8 +1570,8 @@
       ? `<div class="bigrow"><span class="big glow" aria-label="${esc(String(bal))}">${odo.html}</span></div>
          <div class="today"><span class="sec">coins the executor passed on tonight</span></div>
          <div class="list misslist">${missRows || '<div class="empty">no data yet</div>'}</div>`
-      : `<div class="bigrow"><span class="big odo glow" aria-label="${esc(money(bal))}">${odo.html}</span></div>
-         <div class="today"><span class="${today == null && todayPnl == null ? "sec" : (today != null ? today : todayPnl) >= 0 ? "green" : "red"}">${today == null && todayPnl == null ? "—" : ((todayPnl != null ? ((todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl))) + " " : "") + (today == null ? "" : sgn(today))).trim()}</span><span class="sec">today</span>
+      : `<div class="bigrow"><span class="big odo glow" aria-label="${esc(balTxt)}">${odo.html}</span></div>
+         <div class="today"><span class="${today == null && todayPnl == null && todayPnlSol == null ? "sec" : (today != null ? today : (todayPnlSol != null ? todayPnlSol : todayPnl)) >= 0 ? "green" : "red"}">${today == null && todayPnl == null && todayPnlSol == null ? "—" : ((todayPnlSol != null ? ((todayPnlSol >= 0 ? "+" : "") + Number(todayPnlSol).toFixed(4) + " SOL") + (todayPnl != null ? "  " + (todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl)) : "") + " " : (todayPnl != null ? ((todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl))) + " " : "")) + (today == null ? "" : sgn(today))).trim()}</span><span class="sec">today</span>
          ${mult != null ? `<span class="pill mult">${Number(mult).toFixed(2)}×</span>` : ""}${unpriced ? `<span class="ter">${unpriced} position${unpriced > 1 ? "s" : ""} not priced yet</span>` : ""}</div>
         <div class="chartwrap"><canvas id="line"></canvas></div>
         <div class="ranges">${["LIVE", "1H", "4H", "1D", "1W", "ALL"].map(r => `<button data-range="${r}" class="${r === S.range ? "on" : ""}">${r}</button>`).join("")}</div>
@@ -3764,11 +3780,14 @@
     if (q) { q.oninput = () => { S.search = q.value; const pos = q.selectionStart; render(); const n = document.getElementById("q"); n.focus(); n.setSelectionRange(pos, pos); };
       if (refocus) q.focus(); }
     view.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { S.range = b.dataset.range; chartPrev = null; render(); });
-    view.querySelectorAll("[data-book]").forEach(b => b.onclick = () => {
+    view.querySelectorAll("[data-book]").forEach(b => b.onclick = async () => {
       const id = b.dataset.book;
       S.book = id;
       try { localStorage.setItem("desk.book", id === "misses" ? "misses" : id); } catch (e) {}
       chartPrev = null;
+      if ((id === "live_auto" || id === "paper_bot") && !S.bot && !S.botMissing) {
+        try { S.bot = await get("bot.json"); S.botMissing = false; } catch (e) { if (e.status) S.botMissing = true; }
+      }
       if (id === "misses" && route().name !== "misses") go("#/misses");
       else if (id !== "misses" && route().name === "misses") go("#/home");
       else render();
@@ -3821,7 +3840,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=74", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=75", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
