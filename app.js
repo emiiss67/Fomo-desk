@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 1, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v67";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v70";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -1948,7 +1948,7 @@
       <div class="note">Mode ${esc(jev.analyst_mode || "—")} · tokens ${jev.input_tokens == null ? "—" : esc(jev.input_tokens)} · cost ${money(jev.cost_usd)}${jev.note ? " · " + esc(jev.note) : ""}</div>
       <div class="sh"><h2>X buzz API</h2></div>
       <div class="note">Coins ${xc.coins == null ? "—" : xc.coins} · counts ${xc.counts == null ? "—" : xc.counts} · posts ${xc.posts == null ? "—" : xc.posts} · cost ${money(xc.cost_usd)}</div>
-      ``;
+      `;
     return { html, after() {} };
   }
 
@@ -3290,6 +3290,8 @@
     const chartHint = viewed.fallback
       ? `<div class="charthint">Showing ${esc(viewed.shown)} · no new ${esc(botRange)} samples</div>`
       : "";
+    const usdcN = Number(b.usdc_balance), usdcSolN = Number(b.usdc_sol);
+    const usdcLine = isFinite(usdcN) ? kv("Wallet USDC", esc(usdcN.toFixed(2) + " USDC" + (isFinite(usdcSolN) ? " · " + sol(usdcSolN) : ""))) : "";
     const html = navbar() + `<section class="hero glass"><div class="herotop"><span class="botlabel">${b.mode === "DRY" ? "Copy bot" : "LIVE auto bot"}</span><span class="heropills">${b.mode === "DRY" ? '<span class="pill paper">DRY</span>' : '<span class="pill redp">LIVE</span>'}${b.enabled ? '<span class="pill greenp">ON</span>' : '<span class="pill">OFF</span>'}</span></div>
        <div class="bigrow"><span class="big glow">${headline != null ? esc(headline) : "—"}</span></div>
        <div class="today">${todayLine}
@@ -3302,7 +3304,7 @@
       <div class="card"><h3>Auto-trading bot</h3>
         <div class="kv"><span>${onp} ${mode}</span><span class="ter">${b.killing ? "killing…" : ""}</span></div>
         ${kv("Wallet SOL", esc(sol(b.sol_balance)))}
-        ${b.usdc_balance != null ? kv("Wallet USDC", esc((() => { const u = Number(b.usdc_balance).toFixed(2) + " USDC"; return b.usdc_sol != null ? u + " · " + sol(b.usdc_sol) : u; })())) : ""}
+        ${usdcLine}
         ${b.mode === "DRY" ? kv("DRY book start", esc(sol(b.dry_start_sol))) : ""}
         ${kv("Wallet today", esc(pctS(d.loss_pct == null ? null : -d.loss_pct)), cls(d.loss_pct == null ? null : -d.loss_pct))}
         ${kv("Realized today", esc(solZ(b.realized_today_sol)), cls(b.realized_today_sol))}
