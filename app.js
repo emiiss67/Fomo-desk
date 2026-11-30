@@ -8,8 +8,8 @@
   const FIXTURE = LOCAL ? QS.get("fixture") : null;          // local screenshots only
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
-  const POLL_VISIBLE_S = 1, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v73";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
+  const APP_VERSION = "v74";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -156,6 +156,12 @@
   const CHIP_COLORS = ["#000000","#1c1c1e","#3a3a3c","#8e8e93","#e5e5ea","#f5f5f7","#ffffff","#0a84ff","#5e5ce6","#bf5af2","#ff2d55","#ff453a","#ff9f0a","#ffd60a","#30d158","#00c7be","#64d2ff","#ac8e68"];
   let colorTarget = { key: "accent", group: "ui" };
   const pref = (key, allowed, fallback) => { try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch (e) { return fallback; } };
+  if (!S.book) {
+    try {
+      const saved = localStorage.getItem("desk.book");
+      if (["misses", "LIVE", "PAPER", "live_auto", "paper_bot"].includes(saved)) S.book = saved;
+    } catch (e) {}
+  }
   const themeId = () => { try { return THEMES[localStorage.getItem("desk.theme")] ? localStorage.getItem("desk.theme") : "midnight"; } catch (e) { return "midnight"; } };
   const candleId = () => { try { const v = localStorage.getItem("desk.candles"); if (v === "custom") return "custom"; return CANDLES[v] ? v : "classic"; } catch (e) { return "classic"; } };
   const uiId = () => pref("desk.ui", UI_IDS, "nova");
@@ -413,6 +419,7 @@
   const money = v => fmtMoney(v, false);
   const shortAddr = a => { a = a == null ? "" : String(a); return a.length <= 12 ? a : a.slice(0, 4) + "…" + a.slice(-4); };
   function activeBook() {
+    if (route().name === "misses") return "misses";
     if (["misses", "LIVE", "PAPER", "live_auto", "paper_bot"].includes(S.book)) return S.book;
     return (S.state && S.state.mode === "LIVE") ? "LIVE" : "PAPER";
   }
@@ -442,8 +449,9 @@
     return null;
   }
   function rangePoints(ch, name, unit) {
-    const r = (ch && ch.ranges && (ch.ranges[name] || ch.ranges[name && ch.ranges[name].fallback])) || {};
-    const hinted = r.fallback && ch && ch.ranges && ch.ranges[r.fallback];
+    const ranges = (ch && ch.ranges) || {};
+    const r = (name && ranges[name]) || {};
+    const hinted = r.fallback && ranges[r.fallback];
     const src = ((r.points_sol && r.points_sol.length) || (r.points_usd && r.points_usd.length) || (r.points && r.points.length)) ? r : (hinted || r);
     const solPx = (ch && +ch.sol_usd > 0) ? +ch.sol_usd : (typeof solUsdNow === "function" ? solUsdNow() : null);
     const marks = src.marks || r.marks || [];
@@ -914,6 +922,12 @@
     if (r.name === "strategies" && (ch("strategies.json") || !S.strategies)) {
       try { S.strategies = await get("strategies.json"); S.stratMissing = false; } catch (e) { if (e.status) S.stratMissing = true; else throw e; }
     }
+    if (r.name === "desk" && (ch("desk.json") || !S.desk)) {
+      try { S.desk = await get("desk.json"); S.deskMissing = false; } catch (e) { if (e.status) S.deskMissing = true; else throw e; }
+    }
+    if ((r.name === "bot" || S.book === "live_auto" || S.book === "paper_bot") && (ch("bot.json") || !S.bot)) {
+      try { S.bot = await get("bot.json"); S.botMissing = false; } catch (e) { if (e.status) S.botMissing = true; else throw e; }
+    }
   }
   function pollDelayS() { return document.hidden ? POLL_HIDDEN_S : POLL_VISIBLE_S; }
   let pollTimer = null, pollInFlight = false, pollAgain = false;
@@ -941,16 +955,20 @@
           need("reports/index.json") || S.reports == null
             ? get("reports/index.json").catch(e => { if (e.status) return S.reports || { reports: [] }; throw e; })
             : S.reports]);
-        if (first || need("bot.json") || !S.bot) {
+        const rt = route();
+        const wantBot = !!(S.bot) || rt.name === "bot" || S.book === "live_auto" || S.book === "paper_bot";
+        const wantDesk = !!(S.desk) || rt.name === "desk";
+        const wantStrat = !!(S.strategies) || rt.name === "strategies";
+        if (wantBot && (first || need("bot.json") || !S.bot)) {
           try { S.bot = await get("bot.json"); S.botMissing = false; } catch (e) { if (e.status) S.botMissing = true; else throw e; }
         }
         if (first || need("attention.json") || S.attention === undefined) {
           try { S.attention = await get("attention.json"); } catch (e) { if (e.status) S.attention = null; else throw e; }
         }
-        if (first || need("desk.json") || !S.desk) {
+        if (wantDesk && (first || need("desk.json") || !S.desk)) {
           try { S.desk = await get("desk.json"); S.deskMissing = false; } catch (e) { if (e.status) S.deskMissing = true; else throw e; }
         }
-        if (first || need("strategies.json") || !S.strategies) {
+        if (wantStrat && (first || need("strategies.json") || !S.strategies)) {
           try { S.strategies = await get("strategies.json"); S.stratMissing = false; } catch (e) { if (e.status) S.stratMissing = true; else throw e; }
         }
         S.chart = chart; S.account = account;
@@ -1515,17 +1533,19 @@
     const todayPnl = missesOn ? null : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl);
     const mult = missesOn ? null : (bk.multiplier != null || (bk.balance != null) ? bk.multiplier : st.multiplier);
     const unpriced = missesOn ? 0 : (bk.balance_unpriced_positions != null ? bk.balance_unpriced_positions : st.balance_unpriced_positions);
-    const ch = bookChart();
+    const ch = missesOn ? null : bookChart();
     const autoBook = book === "live_auto" || book === "paper_bot";
     const wantUnit = autoBook ? (hasEur() ? "eur" : "sol") : (hasEur() ? "eur" : "usd");
-    const rng = rangePoints(ch, S.range, wantUnit);
+    const rng = missesOn ? { points: [], empty: true, unit: "", start: null, marks: [] } : rangePoints(ch, S.range, wantUnit);
     const paperLabel = st.mode === "LIVE" ? "PAPER shadow" : "PAPER";
     const heroLabel = missesOn ? "Misses tonight"
       : book === "live_auto" ? "LIVE auto bot"
       : book === "paper_bot" ? "Copy bot"
       : book === "LIVE" ? "Legacy desk stack"
       : (st.mode === "LIVE" ? "PAPER shadow stack" : "Desk PAPER stack");
-    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["LIVE","Legacy desk"],["PAPER",paperLabel],["misses","Misses"]].map(([id, label]) =>
+    const missN = (st.misses || []).length;
+    const missLabel = missN ? ("Misses · " + missN) : "Misses";
+    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["LIVE","Legacy desk"],["PAPER",paperLabel],["misses",missLabel]].map(([id, label]) =>
       `<button type="button" data-book="${id}" class="${id === book ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`;
     const missRows = (st.misses || []).map(missRow).join("");
     const rows = ((S.activity[0] && S.activity[0].rows) || []).slice(0, 5);
@@ -1856,13 +1876,21 @@
     return { html, after() {} };
   }
 
+  function missesTeaser(cls) {
+    const list = (S.state && S.state.misses) || [];
+    const n = list.length;
+    const listCls = cls ? ("list " + cls) : "list";
+    return `<div class="sh"><h2>Misses tonight</h2><a href="#/misses">${n ? n + " · See all" : "See all"}</a></div>
+      <div class="${listCls}">${n ? list.slice(0, 5).map(missRow).join("") : '<div class="empty">No misses tonight</div>'}</div>`;
+  }
   function activityTab() {
     if (!S.state) return navbar() + `<div class="sh"><h2>Activity</h2></div><div class="gut">${sk(480, null, "border-radius:14px")}</div>`;
     const rows = S.activity.flatMap(p => p.rows || []);
     const last = S.activity[S.activity.length - 1];
     if (rows.length) localStorage.setItem("desk.seen", rows[0].ts);
     const reps = latestReports();
-    const html = navbar() + (reps.length ? `<div class="sh"><h2>Morning reports</h2></div><div class="list">${reps.map(reportRow).join("")}</div>` : "")
+    const html = navbar() + missesTeaser()
+      + (reps.length ? `<div class="sh"><h2>Morning reports</h2></div><div class="list">${reps.map(reportRow).join("")}</div>` : "")
       + `<div class="sh"><h2>Activity</h2></div>
       <div class="list">${rows.length ? rows.map(actRow).join("") : '<div class="empty">Nothing yet tonight</div>'}</div>
       ${last && last.next ? `<div class="gut" style="text-align:center"><button class="link" id="older">Load older</button></div>` : ""}`;
@@ -3185,10 +3213,11 @@
   }
   function deskTab() {
     const d = S.desk;
-    if (!d) return navbar() + deskSeg() + `<div class="gut" style="margin-top:12px">${S.deskMissing ? '<div class="list"><div class="empty">The desk hasn’t published desk.json yet</div></div>' : sk(420, null, "border-radius:14px")}</div>`;
+    const missBit = S.state ? missesTeaser("glass") : "";
+    if (!d) return navbar() + missBit + deskSeg() + `<div class="gut" style="margin-top:12px">${S.deskMissing ? '<div class="list"><div class="empty">The desk hasn’t published desk.json yet</div></div>' : sk(420, null, "border-radius:14px")}</div>`;
     const t = S.deskTab || "strategy";
     const body = t === "pnl" ? pnlView(d) : t === "journal" ? journalView(d) : t === "settings" ? settingsView(d) : strategyView(d);
-    return { html: navbar() + deskSeg() + body + `<div class="gut s ter" style="margin:14px 0 8px">Updated ${esc(agoS(d.updated_at))}</div>`, after() {
+    return { html: navbar() + missBit + deskSeg() + body + `<div class="gut s ter" style="margin:14px 0 8px">Updated ${esc(agoS(d.updated_at))}</div>`, after() {
       view.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { S.deskTab = b.dataset.dt; try { localStorage.setItem("desk.deskTab", S.deskTab); } catch (e) {} render(); });
       view.querySelectorAll("[data-month]").forEach(b => b.onclick = () => { S.pnlMonth = b.dataset.month; S.pnlDay = null; render(); });
       view.querySelectorAll("[data-day]").forEach(b => b.onclick = () => { S.pnlDay = S.pnlDay === b.dataset.day ? null : b.dataset.day; render(); });
@@ -3688,17 +3717,30 @@
     if (document.activeElement && ["tpin", "slin", "bottpin", "botslin", "scanin", "scanpct"].includes(document.activeElement.id)) return;
     const r = route();
     view.classList.toggle("bottab", r.name === "bot");
-    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === r.name || ((r.name === "coin" || r.name === "audit" || r.name === "scan" || r.name === "hot") && t.dataset.tab === "home") || (r.name === "report" && t.dataset.tab === "activity")));
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === r.name || ((r.name === "coin" || r.name === "audit" || r.name === "scan" || r.name === "hot" || r.name === "misses") && t.dataset.tab === "home") || (r.name === "report" && t.dataset.tab === "activity")));
     const tabs = [...document.querySelectorAll(".tab")], on = tabs.findIndex(t => t.classList.contains("on")), ind = document.getElementById("tabind");
-    if (ind && on >= 0) ind.style.transform = `translateX(${on * 100}%)`;
+    if (ind && on >= 0) {
+      const tab = tabs[on];
+      const bar = document.getElementById("tabbar");
+      if (tab && bar && bar.scrollWidth > bar.clientWidth + 1) {
+        ind.style.width = tab.offsetWidth + "px";
+        ind.style.transform = `translateX(${tab.offsetLeft - bar.scrollLeft}px)`;
+      } else {
+        ind.style.width = "";
+        ind.style.transform = `translateX(${on * 100}%)`;
+      }
+    }
     if (!BASE) { if (!document.getElementById("gb")) { view.innerHTML = gate(); bindGate(); } document.getElementById("tabbar").hidden = true; return; }
+    const y = navAnim ? 0 : window.scrollY;
+    try {
     const out = r.name === "bot" && r.arg ? botPosScreen(decodeURIComponent(r.arg)) : r.name === "bot" ? botTab()
       : r.name === "strategies" ? strategiesTab()
       : r.name === "desk" ? deskTab() : r.name === "agents" ? agentsTab() : r.name === "activity" ? activityTab() : r.name === "account" ? accountTab()
       : r.name === "coin" && r.arg ? coinScreen(decodeURIComponent(r.arg)) : r.name === "audit" ? auditScreen(r.arg && decodeURIComponent(r.arg))
       : r.name === "scan" ? scanScreen(r.arg && decodeURIComponent(r.arg))
       : r.name === "hot" ? hotScreen()
-      : r.name === "report" && r.arg ? reportScreen(decodeURIComponent(r.arg)) : home();
+      : r.name === "report" && r.arg ? reportScreen(decodeURIComponent(r.arg))
+      : r.name === "misses" ? home() : home();
     const o = typeof out === "string" ? { html: out } : out;
     const ae = document.activeElement && document.activeElement.id === "q";
     view.innerHTML = o.html;
@@ -3708,6 +3750,12 @@
     if (S.state) seenReady = true;
     if (o.after) o.after();
     bind(ae);
+    if (y) window.scrollTo(0, y);
+    } catch (e) {
+      console.error("render failed", e);
+      navAnim = false;
+      S.err = true;
+    }
   }
   function bind(refocus) {
     const sb = document.getElementById("searchbtn");
@@ -3716,7 +3764,16 @@
     if (q) { q.oninput = () => { S.search = q.value; const pos = q.selectionStart; render(); const n = document.getElementById("q"); n.focus(); n.setSelectionRange(pos, pos); };
       if (refocus) q.focus(); }
     view.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { S.range = b.dataset.range; chartPrev = null; render(); });
-    view.querySelectorAll("[data-book]").forEach(b => b.onclick = () => { S.book = b.dataset.book; chartPrev = null; render(); });
+    view.querySelectorAll("[data-book]").forEach(b => b.onclick = () => {
+      const id = b.dataset.book;
+      S.book = id;
+      try { localStorage.setItem("desk.book", id === "misses" ? "misses" : id); } catch (e) {}
+      chartPrev = null;
+      if (id === "misses" && route().name !== "misses") go("#/misses");
+      else if (id !== "misses" && route().name === "misses") go("#/home");
+      else render();
+      if (id === "live_auto" || id === "paper_bot") pollNow();
+    });
     bindTfButtons(routeMint());
   }
   let navAnim = false;
@@ -3758,8 +3815,13 @@
 
   if ("serviceWorker" in navigator && !LOCAL) {
     let swReload = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => { if (swReload) return; swReload = true; location.reload(); });
-    navigator.serviceWorker.register("sw.js?v=73", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || swReload) return;
+      swReload = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register("sw.js?v=74", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
