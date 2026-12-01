@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v81";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v82";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -417,6 +417,42 @@
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const safeUrl = u => { try { const x = new URL(u); return x.protocol === "https:" ? u : null; } catch (e) { return null; } };
   const ext = (u, inner, cls) => { const s = safeUrl(u); return s ? `<a class="${cls || ""}" href="${esc(s)}" target="_blank" rel="noopener">${inner}</a>` : inner; };
+  /* === coin links === */
+  const SOL_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,48}$/;
+  const EVM_MINT_RE = /^0x[0-9a-fA-F]{40}$/;
+  const DEX_SLUG = { solana: "solana", robinhood: "solana", base: "base", bnb: "bsc" };
+  function splitMint(mint) {
+    const s = String(mint || "");
+    const m = s.match(/^(base|bnb|robinhood):(.+)$/i);
+    return m ? [m[1].toLowerCase(), m[2]] : ["solana", s];
+  }
+  function coinAddr(c, mint) {
+    const [fromKey, keyAddr] = splitMint((c && c.mint) || mint || "");
+    const declared = String((c && c.chain) || "").toLowerCase();
+    const chain = fromKey !== "solana" ? fromKey : (DEX_SLUG[declared] ? declared : "solana");
+    let address = (c && c.address) ? String(c.address) : keyAddr;
+    if (/^(base|bnb|robinhood):/i.test(address)) address = splitMint(address)[1];
+    return [chain, address];
+  }
+  function pumpFunUrl(c, mint) {
+    const [chain, address] = coinAddr(c, mint);
+    if (chain !== "solana" || !SOL_MINT_RE.test(address) || EVM_MINT_RE.test(address)) return null;
+    return "https://pump.fun/coin/" + encodeURIComponent(address);
+  }
+  function dexScreenerUrl(c, mint) {
+    const [chain, address] = coinAddr(c, mint);
+    const slug = DEX_SLUG[chain];
+    if (!slug || !address) return null;
+    return "https://dexscreener.com/" + slug + "/" + encodeURIComponent(address);
+  }
+  function coinLinkBar(c, mint) {
+    const bits = [];
+    const pump = pumpFunUrl(c, mint), dex = dexScreenerUrl(c, mint);
+    if (safeUrl(pump)) bits.push(ext(pump, "pump.fun", "cta"));
+    if (safeUrl(dex)) bits.push(ext(dex, "DexScreener", bits.length ? "cta sec" : "cta"));
+    return bits.length ? `<div class="ctabar"><div class="coinlinks">${bits.join("")}</div></div>` : "";
+  }
+  /* === end coin links === */
   const money = v => fmtMoney(v, false);
   // Format a value already in display fiat (EUR when FX is on, else USD). Do not pass USD through this.
   function fmtFiat(v, signed) {
@@ -2272,7 +2308,7 @@
       ${pumpCard(a.pump_indicator)}
       <div class="card"><div class="kv"><span>Take apart before buying</span><span class="switch ${a.auditor_enabled ? "on" : ""} locked"></span></div>
         <div class="note" style="padding:4px 0 0">Change it in Telegram: “set auditor enabled off” (asks twice).</div></div>
-      <div class="spacer"></div>${safeUrl(a.link) ? `<a class="cta" href="${esc(a.link)}" target="_blank" rel="noopener">Open</a>` : ""}`;
+      <div class="spacer"></div>${coinLinkBar(a, mint)}`;
     return { html, after() { runBeam(mint, a, present); } };
   }
   function runBeam(mint, a, present) {
@@ -2889,7 +2925,7 @@
           <div class="kv"><span class="sec">Time left to timeout</span><span>${p && p.hold ? "on hold · no auto-sell (rug still exits)" : left}</span></div></div>` : ""}
       ${audit}
       <div class="note mono">${esc(mint)}</div>
-      <div class="spacer"></div>${safeUrl(c.link) ? `<div class="ctabar"><a class="cta ${p && p.open ? "sell" : ""}" href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.button)}</a></div>` : ""}`;
+      <div class="spacer"></div>${coinLinkBar(c, mint)}`;
     return { html, after() {
       bindManual(p, mint);
       dsWanted(mint, () => render());
@@ -3640,7 +3676,7 @@
         ${b.mode === "DRY" ? kv("DRY book start", esc(sol(b.dry_start_sol))) : ""}
         ${kv("Wallet today", esc(pctS(d.loss_pct == null ? null : -d.loss_pct)), cls(d.loss_pct == null ? null : -d.loss_pct))}
         ${kv("Realized today", esc(solZ(b.realized_today_sol)), cls(b.realized_today_sol))}
-        ${kv("Daily stop", d.stopped ? '<span class="red">HIT · no buys until 00:00</span>' : "ok · at -" + esc(lim.daily_stop_pct) + "%")}
+        ${kv("Daily stop", b.mode === "DRY" ? "off · copy bot has no daily stop" : (d.stopped ? '<span class="red">HIT · no scanned buys until 00:00 · copy still on</span>' : "ok · at -" + esc(lim.daily_stop_pct) + "%"))}
         ${kv("Total realized", `${esc(solS(b.total_pnl_sol))} · ${esc(b.wins)}/${esc(b.closed)} wins`, cls(b.total_pnl_sol))}
         ${kv("Per trade", "up to " + esc(lim.max_trade_pct) + "%" + (lim.sniper_max_trade_pct != null ? " · sniper cap " + esc(lim.sniper_max_trade_pct) + "%" : "") + " · " + esc(lim.reserve_sol) + " SOL kept for fees")}
         <div class="botbtns">${b.enabled ? btn("bot_off", "Turn off") : btn("bot_on", "Turn on")}${b.mode === "LIVE" ? btn("bot_dry", "Back to DRY") : ""}${btn("bot", "Status")}${btn("bot_pnl", "PnL")}${btn("bot_withdraw", "Withdraw")}${btn("bot_kill", "Kill · sell all", "danger")}</div>
@@ -3770,7 +3806,12 @@
         ? "HOLD is on: the bot’s own exits are paused (stop loss, trail, 2x / 10x take profit, momentum exit) and your Set SL is paused too. Your own Set TP still sells (All or Half). Sell yourself, or Release hold to turn exits back on (the trail restarts from the price then)."
         : esc(exitPlanText(b.exit_plan))}</div>
       <div class="s wrap ter gutbot">Sell / TP / SL save in Telegram. A hit sells through the bot’s usual path. This does not turn the bot on.</div>` : ""}
-      ${solscan && safeUrl(solscan) ? `<div class="solmini">${ext(solscan, "Solscan", "link")}</div>` : ""}
+      ${(() => { const pump = pumpFunUrl({ mint: p.mint, address: p.mint, chain: (coin && coin.chain) || "solana" }, p.mint);
+        const bits = [];
+        if (safeUrl(pump)) bits.push(ext(pump, "pump.fun", "link"));
+        if (solscan && safeUrl(solscan)) bits.push(ext(solscan, "Solscan", "link"));
+        return bits.length ? `<div class="solmini">${bits.join(" · ")}</div>` : "";
+      })()}
       <div class="note mono">${esc(p.mint || "")}</div>
       <div class="spacer"></div>`;
     return { html, after() {
@@ -4089,7 +4130,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=81", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=82", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
