@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v76";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v77";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -57,6 +57,7 @@
 
   // ---------- appearance (device-only; theme + candle colors + chart zoom) ----------
   try { S.deskTab = localStorage.getItem("desk.deskTab") || null; } catch (e) {}
+  try { S.histTab = localStorage.getItem("desk.histTab") || "trades"; } catch (e) { S.histTab = "trades"; }
   const THEMES = {
     midnight: { label: "Midnight", bg: "#05070a", text: "#f4f6f8", sec: "rgba(226,232,240,.62)", ter: "rgba(226,232,240,.34)",
       sep: "rgba(255,255,255,.07)", card: "rgba(22,26,32,.82)", card2: "rgba(255,255,255,.10)",
@@ -1550,7 +1551,136 @@
     return `<div class="achips"><span class="achip" style="white-space:normal;height:auto;min-height:28px;padding:5px 10px"><i class="live ${cls}"></i>${esc(f.line)}</span></div>`;
   }
 
-  function home() {
+
+  function bookHistory() {
+    const book = activeBook();
+    const snap = S.state && S.state.books && S.state.books[book];
+    return (snap && snap.history) || { days: [], coins: [], trades: [] };
+  }
+  function histHref(it) {
+    const book = activeBook();
+    if ((book === "paper_bot" || book === "live_auto") && it && it.id != null)
+      return "#/bot/" + encodeURIComponent(it.id);
+    return (it && it.mint) ? coinHref(it.mint) : "";
+  }
+  function histAmt(usd, signed) {
+    if (usd == null || !isFinite(Number(usd))) return "—";
+    return signed ? moneyS(usd) : money(usd);
+  }
+  function histCls(v) {
+    return v == null || !isFinite(Number(v)) ? "ter" : (Number(v) >= 0 ? "green" : "red");
+  }
+  function histWhen(iso) {
+    if (!iso) return "";
+    const s = vilnius(iso);
+    return s && s !== "—" ? s : "";
+  }
+  function histTradeRow(it) {
+    const href = histHref(it);
+    const tag = href ? "a" : "div";
+    const extra = href ? ` href="${esc(href)}"` : "";
+    const open = !!(it && (it.open || it.status === "open"));
+    const pnl = it && it.pnl_usd;
+    const cls = histCls(pnl);
+    const when = open ? histWhen(it.opened_at) : histWhen(it.closed_at);
+    const bits = [open ? "open" : "closed"];
+    if (when) bits.push(when);
+    if (!open && it && it.exit_reason) bits.push(it.exit_reason);
+    const hold = (it && it.opened_at && (open || it.closed_at)) ? heldFor(it.opened_at, open ? null : it.closed_at) : "";
+    const inv = it && it.size_usd != null ? "in " + histAmt(it.size_usd, false) : "";
+    const sub2 = [inv, hold && hold !== "—" ? hold : ""].filter(Boolean).join(" · ");
+    return `<${tag} class="row"${extra}>${logo((it && it.name) || (it && it.mint) || "—", it && it.logo, 40)}<span class="main"><div class="t">${esc((it && it.name) || "—")}${open ? ' <span class="pill">open</span>' : ""}</div>
+      <div class="s wrap">${esc(bits.join(" · "))}${sub2 ? "<br>" + esc(sub2) : ""}</div></span>
+      <span class="v ${cls}">${histAmt(pnl, true)}${it && it.pnl_pct != null ? `<div class="s ${cls}" style="text-align:right">${pctS(it.pnl_pct)}</div>` : ""}</span></${tag}>`;
+  }
+  function histCoinRow(c) {
+    const href = c && c.mint ? coinHref(c.mint) : "";
+    const tag = href ? "a" : "div";
+    const extra = href ? ` href="${esc(href)}"` : "";
+    const pnl = c && c.pnl_usd;
+    const cls = histCls(pnl);
+    const n = c && c.trades || 0;
+    const openN = c && c.open || 0;
+    const bits = [];
+    if (n) bits.push(n + " trade" + (n === 1 ? "" : "s") + (c.wins != null ? " · " + c.wins + "W / " + c.losses + "L" : ""));
+    if (openN) bits.push(openN === 1 ? "open" : (openN + " open"));
+    else if (c && c.status) bits.push(c.status);
+    if (c && c.invested_usd) bits.push("in " + histAmt(c.invested_usd, false));
+    return `<${tag} class="row"${extra}>${logo((c && c.name) || (c && c.mint) || "—", c && c.logo, 40)}<span class="main"><div class="t">${esc((c && c.name) || "—")}</div>
+      <div class="s wrap">${esc(bits.join(" · ") || "—")}</div></span>
+      <span class="v ${cls}">${histAmt(pnl, true)}${c && c.pnl_pct != null ? `<div class="s ${cls}" style="text-align:right">${pctS(c.pnl_pct)}</div>` : ""}</span></${tag}>`;
+  }
+  function histDayRow(d) {
+    const pnl = d && d.pnl_usd;
+    const cls = histCls(pnl);
+    const n = d && d.trades || 0;
+    const bits = [n + " trade" + (n === 1 ? "" : "s")];
+    if (d && (d.wins || d.losses)) bits.push(d.wins + "W / " + d.losses + "L");
+    const sel = S.histDay && d && S.histDay === d.date;
+    return `<button type="button" class="row hist-day${sel ? " on" : ""}" data-hday="${esc(d.date)}"><span class="main"><div class="t">${esc(reportDate(d.date))}</div>
+      <div class="s">${esc(bits.join(" · "))}</div></span>
+      <span class="v ${cls}">${histAmt(pnl, true)}${d && d.pct != null ? `<div class="s ${cls}" style="text-align:right">${pctS(d.pct)}</div>` : ""}</span></button>`;
+  }
+  function bookHistorySection() {
+    const h = bookHistory();
+    const tab = (S.histTab === "coins" || S.histTab === "days") ? S.histTab : "trades";
+    const trades = h.trades || [], coins = h.coins || [], days = h.days || [];
+    const tabs = [["trades", "Trades"], ["coins", "Coins"], ["days", "Days"]].map(([id, lab]) =>
+      `<button type="button" data-ht="${id}" role="tab" aria-selected="${id === tab ? "true" : "false"}" class="${id === tab ? "on" : ""}">${lab}</button>`).join("");
+    let title = "Trades", count = trades.length, body = "";
+    if (tab === "coins") {
+      title = "Coins";
+      count = coins.length;
+      body = coins.length ? coins.map(histCoinRow).join("") : '<div class="empty">No coin P&amp;L yet</div>';
+    } else if (tab === "days") {
+      title = "Days";
+      count = days.length;
+      const sel = S.histDay ? days.find(d => d.date === S.histDay) : null;
+      const dayTrades = sel ? trades.filter(t => !t.open && t.date === sel.date) : [];
+      const dayList = days.length ? days.map(histDayRow).join("") : '<div class="empty">No closed trades yet</div>';
+      let detail = "";
+      if (sel) {
+        const closedOnly = dayTrades.filter(t => !t.open);
+        const missing = sel.trades && closedOnly.length < sel.trades;
+        detail = `<div class="sh histsub"><h2 style="font-size:17px">${esc(reportDate(sel.date))}</h2>
+          <span class="sec">${sel.trades || 0} trade${sel.trades === 1 ? "" : "s"} · ${(sel.wins || 0)}W / ${(sel.losses || 0)}L</span>
+          <span class="v ${histCls(sel.pnl_usd)}" style="margin-left:auto">${histAmt(sel.pnl_usd, true)}</span></div>
+          <div class="list glass">${closedOnly.length ? closedOnly.map(histTradeRow).join("") : '<div class="empty">' + (sel.trades ? "Older trades for this day aren’t in the recent list" : "No trades") + "</div>"}</div>
+          ${missing && closedOnly.length ? '<div class="gut s wrap ter" style="margin-top:6px">Showing recent trades for this day.</div>' : ""}`;
+      }
+      body = null;
+      const html = `<div class="sh histhead"><h2>${title}</h2><span class="ter sm">${count || ""}</span></div>
+        <div class="gut" style="padding-top:0"><div class="seg wide histseg" role="tablist" aria-label="Book history">${tabs}</div></div>
+        <div class="list glass hist-days">${dayList}</div>${detail}
+        <div class="gut s wrap ter" style="margin-top:8px">Closed trades only on Days, by Europe/Vilnius day. Refunded rugs are left out.</div>`;
+      return html;
+    } else {
+      body = trades.length ? trades.map(histTradeRow).join("") : '<div class="empty">No trades yet</div>';
+    }
+    return `<div class="sh histhead"><h2>${title}</h2><span class="ter sm">${count || ""}</span></div>
+      <div class="gut" style="padding-top:0"><div class="seg wide histseg" role="tablist" aria-label="Book history">${tabs}</div></div>
+      <div class="list glass">${body}</div>
+      <div class="gut s wrap ter" style="margin-top:8px">P&amp;L in euro. Days are Europe/Vilnius. Refunded rugs are left out.</div>`;
+  }
+  function bindBookHistory(root) {
+    const el = root || view;
+    if (!el) return;
+    el.querySelectorAll("[data-ht]").forEach(b => b.onclick = () => {
+      const id = b.dataset.ht;
+      S.histTab = id;
+      if (id !== "days") S.histDay = null;
+      try { localStorage.setItem("desk.histTab", S.histTab); } catch (e) {}
+      render();
+    });
+    el.querySelectorAll("[data-hday]").forEach(b => b.onclick = () => {
+      const d = b.dataset.hday;
+      S.histDay = (S.histDay === d) ? null : d;
+      S.histTab = "days";
+      render();
+    });
+  }
+
+    function home() {
     if (LOCAL && QS.get("book")) S.book = QS.get("book");
     if (LOCAL && QS.get("range")) S.range = QS.get("range");
     if (!S.state) return loadingHome();
@@ -1621,6 +1751,7 @@
       <div class="list glass">${((bk.wallet && bk.wallet.holdings) || []).length ? (bk.wallet.holdings).map(holdRow).join("") : `<div class="empty">${bk.wallet && bk.wallet.stale ? "Wallet sync stale" : "No holdings over $1"}</div>`}</div>`
         : `<div class="sh"><h2>Open positions</h2><span class="ter sm">${openPositions().length || ""}</span></div>
       <div class="list glass">${openPositions().length ? openPositions().map(posRow).join("") : '<div class="empty">No open positions</div>'}</div>`)}
+      ${missesOn ? "" : bookHistorySection()}
       ${missesOn ? "" : attentionSection(5)}
       <div class="sh"><h2>Agents · ${st.running} running</h2></div>
       <div class="carousel">${st.agents.map(agentCard).join("")}</div>
@@ -1632,6 +1763,7 @@
       <div class="list glass">${rows.length ? rows.map(actRow).join("") : '<div class="empty">Nothing yet tonight</div>'}</div>`;
     return { html, after() {
       bindScanForm();
+      bindBookHistory(view);
       if (odo.roll) runOdometer();
       const line = document.getElementById("line");
       if (line && window.DeskChart) {
@@ -3136,7 +3268,7 @@
       <div class="gut s wrap" style="margin-top:10px">A switch opens the desk bot in Telegram: tap Start. Hard scam checks, the name blocklist, X check, socials and PAPER/LIVE never change with a strategy.</div>`;
   }
   function pnlView(d) {
-    const MODE_ORDER = ["LIVE", "BOT", "PAPER"];
+    const MODE_ORDER = ["LIVE", "BOT", "COPY", "PAPER"];
     const daysBy = d.pnl_days || {};
     const mode = S.pnlMode && MODE_ORDER.includes(S.pnlMode) ? S.pnlMode
       : (d.mode === "LIVE" ? "LIVE" : "PAPER");
@@ -3179,7 +3311,7 @@
         <span class="sec">${sel.trades} trade${sel.trades === 1 ? "" : "s"} · ${sel.wins}W / ${sel.losses}L</span>
         <span class="v ${sel.pnl_usd >= 0 ? "green" : "red"}" style="margin-left:auto">${moneyS(sel.pnl_usd)}</span></div>
         <div class="list pnltrades">${(sel.items && sel.items.length) ? sel.items.map(tradeRow).join("") : dayRow(sel)}</div>` : "";
-    const MODE_LABEL = {LIVE: "Live", BOT: "Bot", PAPER: "Paper"};
+    const MODE_LABEL = {LIVE: "Live", BOT: "Auto", COPY: "Copy", PAPER: "Paper"};
     const modeBtns = MODE_ORDER.map(m => `<button type="button" data-pm="${m}" role="tab" aria-selected="${m === mode ? "true" : "false"}" class="${m === mode ? "on" : ""}">${MODE_LABEL[m]}</button>`).join("");
     return `<div class="sh"><h2>PnL calendar</h2></div>
       <div class="gut"><div class="seg wide pmodes" id="pmode" role="tablist" aria-label="PnL book">${modeBtns}</div>
@@ -3193,7 +3325,7 @@
       ${dayDetail}
       <div class="sh"><h2>Daily PnL</h2><span class="sec">realized · ${mode}</span></div>
       <div class="list">${days.length ? days.slice().reverse().slice(0, 31).map(dayRow).join("") : '<div class="empty">No closed trades yet</div>'}</div>
-      <div class="gut s wrap" style="margin-top:10px">Closed trades only, by Europe/Vilnius day, fees included. LIVE, BOT and PAPER are kept apart. Tap a day to see that day’s trades. Telegram: pnl today · pnl week · pnl month.</div>`;
+      <div class="gut s wrap" style="margin-top:10px">Closed trades only, by Europe/Vilnius day, fees included. Live, LIVE auto, Copy and Paper are kept apart. Refunded rugs are left out. Tap a day to see that day’s trades. Telegram: pnl today · pnl week · pnl month.</div>`;
   }
   function journalView(d) {
     const ls = d.lessons, jr = d.journal || [];
@@ -3817,6 +3949,7 @@
     view.querySelectorAll("[data-book]").forEach(b => b.onclick = async () => {
       const id = b.dataset.book;
       S.book = id;
+      S.histDay = null;
       try { localStorage.setItem("desk.book", id === "misses" ? "misses" : id); } catch (e) {}
       chartPrev = null;
       if ((id === "live_auto" || id === "paper_bot") && !S.bot && !S.botMissing) {
@@ -3874,7 +4007,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=76", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=77", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();

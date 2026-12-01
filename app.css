@@ -1288,6 +1288,14 @@ html[data-theme="daylight"] .cd.dn .dn1,html[data-theme="daylight"] .cd.dn .dv{c
 .seg.wide.pmodes button{flex:1 1 0;min-width:0;height:40px;line-height:40px;padding:0 8px;
   font-size:15px;font-weight:650;border-radius:9px}
 
+/* v77: Home book history — Trades · Coins · Days */
+.seg.wide.histseg{width:100%;margin:0 0 10px;padding:3px;border-radius:12px;box-sizing:border-box}
+.seg.wide.histseg button{flex:1 1 0;min-width:0;height:36px;line-height:36px;padding:0 8px;font-size:14px;font-weight:650;border-radius:9px}
+.sh.histhead{padding-top:22px}
+.sh.histsub{padding-top:16px;padding-bottom:8px}
+button.row{width:100%;appearance:none;-webkit-appearance:none;background:transparent;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;touch-action:manipulation}
+button.row.hist-day.on{background:var(--card2)}
+
 /* v52: scan a coin */
 .scanbox{margin:16px var(--g,16px);padding:14px 14px 12px;border-radius:16px}
 .scanform{display:flex;gap:8px;align-items:center}
