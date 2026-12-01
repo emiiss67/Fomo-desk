@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v77";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v78";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -160,7 +160,7 @@
   if (!S.book) {
     try {
       const saved = localStorage.getItem("desk.book");
-      if (["misses", "LIVE", "PAPER", "live_auto", "paper_bot"].includes(saved)) S.book = saved;
+      if (["misses", "LIVE", "PAPER", "live_auto", "paper_bot"].includes(saved)) S.book = (saved === "LIVE") ? "PAPER" : saved;
     } catch (e) {}
   }
   const themeId = () => { try { return THEMES[localStorage.getItem("desk.theme")] ? localStorage.getItem("desk.theme") : "midnight"; } catch (e) { return "midnight"; } };
@@ -432,8 +432,9 @@
   const shortAddr = a => { a = a == null ? "" : String(a); return a.length <= 12 ? a : a.slice(0, 4) + "…" + a.slice(-4); };
   function activeBook() {
     if (route().name === "misses") return "misses";
-    if (["misses", "LIVE", "PAPER", "live_auto", "paper_bot"].includes(S.book)) return S.book;
-    return (S.state && S.state.mode === "LIVE") ? "LIVE" : "PAPER";
+    if (S.book === "LIVE") return "PAPER";
+    if (["misses", "PAPER", "live_auto", "paper_bot"].includes(S.book)) return S.book;
+    return "PAPER";
   }
   function bookSnap() {
     const book = activeBook();
@@ -1716,11 +1717,10 @@
     const heroLabel = missesOn ? "Misses tonight"
       : book === "live_auto" ? "LIVE auto bot"
       : book === "paper_bot" ? "Copy bot"
-      : book === "LIVE" ? "Legacy desk stack"
       : (st.mode === "LIVE" ? "PAPER shadow stack" : "Desk PAPER stack");
     const missN = (st.misses || []).length;
     const missLabel = missN ? ("Misses · " + missN) : "Misses";
-    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["LIVE","Legacy desk"],["PAPER",paperLabel],["misses",missLabel]].map(([id, label]) =>
+    const bookseg = `<div class="ranges bookseg" role="tablist" aria-label="Book">${[["live_auto","LIVE auto"],["paper_bot","Copy bot"],["PAPER",paperLabel],["misses",missLabel]].map(([id, label]) =>
       `<button type="button" data-book="${id}" class="${id === book ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`;
     const missRows = (st.misses || []).map(missRow).join("");
     const rows = ((S.activity[0] && S.activity[0].rows) || []).slice(0, 5);
@@ -1771,9 +1771,9 @@
         const fmtBal = rng.unit === "SOL" ? (v => v == null || !isFinite(v) ? "—" : Number(v).toFixed(4) + " SOL")
           : rng.unit === "EUR" ? (v => fmtFiat(v)) : money;
         const empty = rng.empty || !(rng.points || []).length
-          ? (book === "LIVE" ? "No legacy desk balance history for this range" :
-             book === "live_auto" ? "No LIVE auto-bot balance history for this range" :
+          ? (book === "live_auto" ? "No LIVE auto-bot balance history for this range" :
              book === "paper_bot" ? "No Copy bot balance history for this range" :
+             book === "PAPER" ? "No PAPER balance history for this range" :
              "No balance history for this range")
           : "";
         chartPrev = DeskChart.line(line, {
@@ -3947,7 +3947,7 @@
       if (refocus) q.focus(); }
     view.querySelectorAll("[data-range]").forEach(b => b.onclick = () => { S.range = b.dataset.range; chartPrev = null; render(); });
     view.querySelectorAll("[data-book]").forEach(b => b.onclick = async () => {
-      const id = b.dataset.book;
+      const id = b.dataset.book === "LIVE" ? "PAPER" : b.dataset.book;
       S.book = id;
       S.histDay = null;
       try { localStorage.setItem("desk.book", id === "misses" ? "misses" : id); } catch (e) {}
@@ -4007,7 +4007,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=77", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=78", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
