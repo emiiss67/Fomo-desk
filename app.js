@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v75";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v76";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -417,6 +417,17 @@
   const safeUrl = u => { try { const x = new URL(u); return x.protocol === "https:" ? u : null; } catch (e) { return null; } };
   const ext = (u, inner, cls) => { const s = safeUrl(u); return s ? `<a class="${cls || ""}" href="${esc(s)}" target="_blank" rel="noopener">${inner}</a>` : inner; };
   const money = v => fmtMoney(v, false);
+  // Format a value already in display fiat (EUR when FX is on, else USD). Do not pass USD through this.
+  function fmtFiat(v, signed) {
+    if (v == null || !isFinite(v)) return "—";
+    const body = fxSym() + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (signed) return (v > 0 ? "+" : v < 0 ? "-" : "") + body;
+    return (v < 0 ? "-" : "") + body;
+  }
+  function usdFromSol(sol, px) {
+    if (sol == null || !isFinite(sol) || px == null || !(+px > 0)) return null;
+    return +sol * +px;
+  }
   const shortAddr = a => { a = a == null ? "" : String(a); return a.length <= 12 ? a : a.slice(0, 4) + "…" + a.slice(-4); };
   function activeBook() {
     if (route().name === "misses") return "misses";
@@ -446,7 +457,9 @@
         today_pnl_usd: todayPnlUsd,
         multiplier: mult,
         _unit: "sol",
-        sol_usd: px
+        sol_usd: px,
+        value_usd: usd,
+        value_sol: sol
       };
     }
     const st = S.state || {};
@@ -1541,17 +1554,33 @@
     if (LOCAL && QS.get("book")) S.book = QS.get("book");
     if (LOCAL && QS.get("range")) S.range = QS.get("range");
     if (!S.state) return loadingHome();
-    const st = S.state, book = activeBook(), missesOn = book === "misses", autoBook = book === "live_auto" || book === "paper_bot", bk = bookSnap() || {};
+    const st = S.state, book = activeBook(), missesOn = book === "misses", autoBook = book === "live_auto" || book === "paper_bot", copyBot = book === "paper_bot", bk = bookSnap() || {};
     const bal = missesOn ? (st.misses || []).length : (bk.balance != null ? bk.balance : (autoBook ? null : st.balance));
-    const balTxt = missesOn ? String(bal) : (autoBook || bk._unit === "sol") ? (bal != null ? Number(bal).toFixed(4) + " SOL" : "—") : money(bal);
+    const balUsd = copyBot ? (bk.value_usd != null && isFinite(bk.value_usd) ? +bk.value_usd : usdFromSol(bal, bk.sol_usd)) : null;
+    const balTxt = missesOn ? String(bal)
+      : (copyBot && balUsd != null) ? money(balUsd)
+      : (autoBook || bk._unit === "sol") ? (bal != null ? Number(bal).toFixed(4) + " SOL" : "—")
+      : money(bal);
     const odo = missesOn ? { html: esc(String(bal)), roll: false } : odometer(balTxt);
     const today = missesOn ? null : (autoBook ? bk.today_pct : (bk.today_pct != null || (bk.balance != null) ? bk.today_pct : st.today_pct));
-    const todayPnl = missesOn ? null : (autoBook ? bk.today_pnl : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl));
-    const todayPnlSol = autoBook ? bk.today_pnl_sol : null;
+    const todayPnlUsd = missesOn ? null : (autoBook
+      ? (bk.today_pnl_usd != null && isFinite(bk.today_pnl_usd) ? +bk.today_pnl_usd : usdFromSol(bk.today_pnl_sol, bk.sol_usd))
+      : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl));
+    const todayPnlSol = (autoBook && !copyBot) ? bk.today_pnl_sol : null;
+    let todayCls = "sec", todayTxt = "—";
+    if (!missesOn) {
+      const signSrc = today != null ? today : (todayPnlUsd != null ? todayPnlUsd : todayPnlSol);
+      if (signSrc != null) todayCls = signSrc >= 0 ? "green" : "red";
+      const bits = [];
+      if (todayPnlSol != null) bits.push((todayPnlSol >= 0 ? "+" : "") + Number(todayPnlSol).toFixed(4) + " SOL");
+      if (todayPnlUsd != null) bits.push((todayPnlUsd >= 0 ? "+" : "-") + money(Math.abs(todayPnlUsd)));
+      if (today != null) bits.push(sgn(today));
+      if (bits.length) todayTxt = bits.join(" ").trim();
+    }
     const mult = missesOn ? null : (autoBook ? bk.multiplier : (bk.multiplier != null || (bk.balance != null) ? bk.multiplier : st.multiplier));
     const unpriced = missesOn ? 0 : (bk.balance_unpriced_positions != null ? bk.balance_unpriced_positions : st.balance_unpriced_positions);
     const ch = missesOn ? null : bookChart();
-    const wantUnit = book === "paper_bot" ? "sol" : autoBook ? (hasEur() ? "eur" : "sol") : (hasEur() ? "eur" : "usd");
+    const wantUnit = autoBook ? (hasEur() ? "eur" : "sol") : (hasEur() ? "eur" : "usd");
     const rng = missesOn ? { points: [], empty: true, unit: "", start: null, marks: [] } : rangePoints(ch, S.range, wantUnit);
     const paperLabel = st.mode === "LIVE" ? "PAPER shadow" : "PAPER";
     const heroLabel = missesOn ? "Misses tonight"
@@ -1571,7 +1600,7 @@
          <div class="today"><span class="sec">coins the executor passed on tonight</span></div>
          <div class="list misslist">${missRows || '<div class="empty">no data yet</div>'}</div>`
       : `<div class="bigrow"><span class="big odo glow" aria-label="${esc(balTxt)}">${odo.html}</span></div>
-         <div class="today"><span class="${today == null && todayPnl == null && todayPnlSol == null ? "sec" : (today != null ? today : (todayPnlSol != null ? todayPnlSol : todayPnl)) >= 0 ? "green" : "red"}">${today == null && todayPnl == null && todayPnlSol == null ? "—" : ((todayPnlSol != null ? ((todayPnlSol >= 0 ? "+" : "") + Number(todayPnlSol).toFixed(4) + " SOL") + (todayPnl != null ? "  " + (todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl)) : "") + " " : (todayPnl != null ? ((todayPnl >= 0 ? "+" : "-") + money(Math.abs(todayPnl))) + " " : "")) + (today == null ? "" : sgn(today))).trim()}</span><span class="sec">today</span>
+         <div class="today"><span class="${todayCls}">${todayTxt}</span><span class="sec">today</span>
          ${mult != null ? `<span class="pill mult">${Number(mult).toFixed(2)}×</span>` : ""}${unpriced ? `<span class="ter">${unpriced} position${unpriced > 1 ? "s" : ""} not priced yet</span>` : ""}</div>
         <div class="chartwrap"><canvas id="line"></canvas></div>
         <div class="ranges">${["LIVE", "1H", "4H", "1D", "1W", "ALL"].map(r => `<button data-range="${r}" class="${r === S.range ? "on" : ""}">${r}</button>`).join("")}</div>
@@ -1606,8 +1635,9 @@
       if (odo.roll) runOdometer();
       const line = document.getElementById("line");
       if (line && window.DeskChart) {
-        const start = rng.start != null ? rng.start : (ch && (ch.start_value != null ? ch.start_value : ch.start_sol));
-        const fmtBal = rng.unit === "SOL" ? (v => v == null || !isFinite(v) ? "—" : Number(v).toFixed(4) + " SOL") : money;
+        const start = rng.start != null ? rng.start : null;
+        const fmtBal = rng.unit === "SOL" ? (v => v == null || !isFinite(v) ? "—" : Number(v).toFixed(4) + " SOL")
+          : rng.unit === "EUR" ? (v => fmtFiat(v)) : money;
         const empty = rng.empty || !(rng.points || []).length
           ? (book === "LIVE" ? "No legacy desk balance history for this range" :
              book === "live_auto" ? "No LIVE auto-bot balance history for this range" :
@@ -1679,8 +1709,11 @@
     return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
   }
   function amtPair(solV, usdV) {
+    const fiatOnly = activeBook() === "paper_bot";
+    const usdTxt = usdV != null ? money(usdV)
+      : (fiatOnly ? (solToEur(solV) != null ? fmtFiat(solToEur(solV)) : null) : null);
     const solTxt = solV != null ? solFmt(solV) : null;
-    const usdTxt = usdV != null ? money(usdV) : null;
+    if (fiatOnly) return usdTxt ? esc(usdTxt) : (solTxt ? esc(solTxt) : null);
     if (solTxt && usdTxt) return esc(solTxt) + " (" + esc(usdTxt) + ")";
     if (solTxt) return esc(solTxt);
     if (usdTxt) return esc(usdTxt);
@@ -1779,7 +1812,8 @@
       const real = amtPair(f.realizedSol, f.realizedUsd);
       const bits = [];
       if (sold) bits.push("sold " + sold);
-      if (real) bits.push("realized " + (f.realizedUsd != null ? esc(moneyS(f.realizedUsd)) : esc(solSigned(f.realizedSol))));
+      if (real) bits.push("realized " + (f.realizedUsd != null ? esc(moneyS(f.realizedUsd))
+        : (activeBook() === "paper_bot" && solToEur(f.realizedSol) != null ? esc(fmtFiat(solToEur(f.realizedSol), true)) : esc(solSigned(f.realizedSol)))));
       if (!bits.length) bits.push("partial sale");
       lines.push(bits.join(" · "));
     }
@@ -3413,7 +3447,7 @@
       const line = document.getElementById("botline");
       if (line && window.DeskChart) {
         const fmtBot = unit === "sol" ? (v => v == null || !isFinite(v) ? "—" : Number(v).toFixed(4) + " SOL")
-          : unit === "usd" ? (v => v == null || !isFinite(v) ? "—" : money(v)) : money;
+          : unit === "usd" ? (v => v == null || !isFinite(v) ? "—" : money(v)) : fmtFiat;
         botChartPrev = DeskChart.line(line, {
           points, marks: enrichMarks(rng.marks || []), start,
           fmt: fmtBot, unit: unit === "sol" ? "SOL" : (unit === "usd" ? "USD" : "EUR"),
@@ -3840,7 +3874,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=75", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=76", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
