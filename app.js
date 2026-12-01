@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v79";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v80";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -946,7 +946,7 @@
       await getOpt(`reports/${r.arg}.json`, S.report, r.arg);
     if (r.name === "scan" && r.arg && (ch(`scan/${r.arg}.json`) || !S.scan[r.arg]))
       await getOpt(`scan/${r.arg}.json`, S.scan, r.arg);
-    if (r.name === "strategies" && (ch("strategies.json") || !S.strategies)) {
+    if ((r.name === "strategies" || r.name === "home" || r.name === "desk") && (ch("strategies.json") || !S.strategies)) {
       try { S.strategies = await get("strategies.json"); S.stratMissing = false; } catch (e) { if (e.status) S.stratMissing = true; else throw e; }
     }
     if (r.name === "desk" && (ch("desk.json") || !S.desk)) {
@@ -985,7 +985,7 @@
         const rt = route();
         const wantBot = !!(S.bot) || rt.name === "bot" || S.book === "live_auto" || S.book === "paper_bot";
         const wantDesk = !!(S.desk) || rt.name === "desk";
-        const wantStrat = !!(S.strategies) || rt.name === "strategies";
+        const wantStrat = !!(S.strategies) || rt.name === "strategies" || rt.name === "home" || rt.name === "desk";
         if (wantBot && (first || need("bot.json") || !S.bot)) {
           try { S.bot = await get("bot.json"); S.botMissing = false; } catch (e) { if (e.status) S.botMissing = true; else throw e; }
         }
@@ -1236,12 +1236,43 @@
     }).join("");
   }
 
-  function mixCards() {
+  function mixBookKey(book) {
+    if (book === "misses") return (S.state && S.state.paper) ? "PAPER" : "LIVE";
+    if (book === "live_auto" || book === "paper_bot" || book === "PAPER" || book === "LIVE") return book;
+    return "PAPER";
+  }
+  function mixCards(book) {
     const mix = (S.state && S.state.mix) || {};
-    if (!mix.active) return null;
-    const book = activeBook() === "misses" ? ((S.state.paper) ? "PAPER" : "LIVE") : (activeBook() || "LIVE");
+    book = mixBookKey(book || activeBook());
     const snap = (mix.books && mix.books[book]) || {};
     return snap.cards || [];
+  }
+  const STRAT_LABEL = {sniper:"Sniper", whale:"Whale", momentum:"Momentum", dip:"Dip",
+    snipe:"Snipe", early:"Early", copy:"Copy", scan:"Scan", manual:"Scan", "manual pick":"Scan"};
+  function stratLabel(s) {
+    if (s == null) return "";
+    const k = String(s).trim();
+    if (!k) return "";
+    return STRAT_LABEL[k] || STRAT_LABEL[k.toLowerCase()] || k;
+  }
+  function stratPill(s) {
+    const lab = stratLabel(s);
+    return lab ? ` <span class="pill stratp">${esc(lab)}</span>` : "";
+  }
+  function bookStratId(book) {
+    if (book === "live_auto") return "live_auto";
+    if (book === "paper_bot") return "paper_bot";
+    if (book === "PAPER") return "desk_paper";
+    return null;
+  }
+  function activeStratChips(book) {
+    const id = bookStratId(book);
+    const books = (S.strategies && S.strategies.books) || [];
+    const b = id && books.find(x => x.id === id);
+    const on = b ? (b.strategies || []).filter(s => s && s.enabled) : [];
+    if (!on.length) return "";
+    const chips = on.map(s => `<span class="pill stratp">${esc(s.label || stratLabel(s.id) || s.id)}</span>`).join("");
+    return `<div class="buylines"><span class="s ter">Buying with</span>${chips}</div>`;
   }
   const MIX_ICON = {
     sniper: '<svg viewBox="0 0 24 24" class="mixico"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
@@ -1613,7 +1644,7 @@
     const hold = (it && it.opened_at && (open || it.closed_at)) ? heldFor(it.opened_at, open ? null : it.closed_at) : "";
     const inv = it && it.size_usd != null ? "in " + histAmt(it.size_usd, false) : "";
     const sub2 = [inv, hold && hold !== "—" ? hold : ""].filter(Boolean).join(" · ");
-    return `<${tag} class="row"${extra}>${logo((it && it.name) || (it && it.mint) || "—", it && it.logo, 40)}<span class="main"><div class="t">${esc((it && it.name) || "—")}${open ? ' <span class="pill">open</span>' : ""}</div>
+    return `<${tag} class="row"${extra}>${logo((it && it.name) || (it && it.mint) || "—", it && it.logo, 40)}<span class="main"><div class="t">${esc((it && it.name) || "—")}${open ? ' <span class="pill">open</span>' : ""}${stratPill(it && it.strategy)}</div>
       <div class="s wrap">${esc(bits.join(" · "))}${sub2 ? "<br>" + esc(sub2) : ""}</div></span>
       <span class="v ${cls}">${histAmt(pnl, true)}${it && it.pnl_pct != null ? `<div class="s ${cls}" style="text-align:right">${pctS(it.pnl_pct)}</div>` : ""}</span></${tag}>`;
   }
@@ -1770,12 +1801,14 @@
         <div class="chartwrap"><canvas id="line"></canvas></div>
         <div class="ranges">${["LIVE", "1H", "4H", "1D", "1W", "ALL"].map(r => `<button data-range="${r}" class="${r === S.range ? "on" : ""}">${r}</button>`).join("")}</div>
         ${topupBar(book)}${trailBar(book)}`;
-    const mixOn = !!(S.state && S.state.mix && S.state.mix.active) && !missesOn;
-    const mixBoard = mixOn ? `<div class="mixgrid">${(mixCards() || []).map(mixCard).join("")}</div>` : "";
+    const mixList = missesOn ? [] : (mixCards(book) || []);
+    const mixOn = mixList.length > 0;
+    const mixBoard = mixOn ? `<div class="mixgrid">${mixList.map(c => mixCard(c, { bot: book === "live_auto" || book === "paper_bot" })).join("")}</div>` : "";
+    const stratChips = missesOn ? "" : activeStratChips(book);
     const html = navbar(S.showSearch ? `<div class="search"><input id="q" type="search" placeholder="Name, symbol or mint" value="${esc(S.search)}" autocomplete="off" autocapitalize="off"></div><div class="results">${results}</div>` : "") +
       `<section class="hero glass"><div class="herotop"><span class="ter">${esc(heroLabel)}</span>${book === "PAPER" ? '<span class="pill paper">PAPER</span>' : book === "LIVE" ? '<span class="pill redp">LIVE</span>' : ""}${mixOn ? '<span class="pill">Mix</span>' : ""}${book === "LIVE" && (bk.wallet && bk.wallet.stale) ? '<span class="pill stale">sync stale</span>' : ""}</div>
        ${bookseg}
-       ${heroBody}${(!missesOn && mixOn) ? mixBoard : ""}
+       ${heroBody}${stratChips}${(!missesOn && mixOn) ? mixBoard : ""}
       <div class="achips">${st.agents.map(a => `<a class="achip" href="#/agents"><i class="live ${esc(a.paused ? "paused" : a.status)}"></i>${esc(agentTitle(a))}</a>`).join("")}</div>${feedChip(st)}</section>
       <div class="scanbox glass">
         <div class="sh" style="margin:0 0 8px;padding:0"><h2>Scan a coin</h2></div>
@@ -1991,7 +2024,8 @@
     if (tp) lines[lines.length - 1] += ` · <span class="green">TP ${esc(tp)}</span>`;
     const href = o.href || coinHref(r.mint);
     const pct = f.pct;
-    return `<a class="row" href="${href}">${logo(name, r.logo || (c && c.logo) || (o.card && o.card.logo), 40)}<span class="main"><div class="t">${esc(name)}${held ? ' <span class="pill paper">HOLD</span>' : ""}${f.half ? ' <span class="pill greenp">Half sold</span>' : ""}</div>
+    const strat = (o.card && o.card.strategy) || r.strategy || (c && c.position && c.position.strategy);
+    return `<a class="row" href="${href}">${logo(name, r.logo || (c && c.logo) || (o.card && o.card.logo), 40)}<span class="main"><div class="t">${esc(name)}${stratPill(strat)}${held ? ' <span class="pill paper">HOLD</span>' : ""}${f.half ? ' <span class="pill greenp">Half sold</span>' : ""}</div>
       <div class="s wrap">${lines.join("<br>")}</div></span>
       <span class="v">${pct == null ? '<span class="red">n/a</span>' : `<span class="cpill ${pct >= 0 ? "up" : "down"}">${sgn(pct, 1)}</span>`}</span></a>`;
   }
@@ -3300,10 +3334,19 @@
         ${on ? "" : link ? `<a class="mbtn" href="${esc(link)}" target="_blank" rel="noopener">Switch to ${esc(p.label)}</a>` : ""}</div>`;
     };
     const ls = st.last_switch;
+    const deskBoards = [["live_auto","LIVE auto"],["paper_bot","Copy bot"],["PAPER","PAPER"]].map(([id, label]) => {
+      const cards = mixCards(id) || [];
+      const chips = activeStratChips(id);
+      const grid = cards.length ? `<div class="mixgrid">${cards.map(c => mixCard(c, { bot: id !== "PAPER" })).join("")}</div>` : "";
+      if (!chips && !grid) return "";
+      return `<div class="mixbook"><div class="sh"><h2>${esc(label)}</h2></div>${chips}${grid}</div>`;
+    }).join("");
+    const mixBlock = deskBoards ? `<div class="sh"><h2>What each bot buys with</h2></div>${deskBoards}` : "";
     return learningCard(d) + `<div class="sh"><h2>Strategy</h2><span class="sec">${esc(st.label || "—")}</span></div>
       <div class="gut stlist">${(st.presets || []).map(card).join("")}</div>
       <div class="list"><div class="row"><span class="main"><div class="t">Now</div><div class="s wrap">${Object.entries(v).map(([k, x]) => esc(fmtV(k, x))).join(" · ")}</div></span></div>
       ${ls ? `<div class="row"><span class="main"><div class="t">Last switch</div><div class="s">${esc(PRESET_LABEL[ls.old] || ls.old || "?")} → ${esc(PRESET_LABEL[ls.new] || ls.new)} · ${esc(vilnius(ls.ts))} (Europe/Vilnius)</div></span></div>` : ""}</div>
+      ${mixBlock}
       <div class="gut s wrap" style="margin-top:10px">A switch opens the desk bot in Telegram: tap Start. Hard scam checks, the name blocklist, X check, socials and PAPER/LIVE never change with a strategy.</div>`;
   }
   function pnlView(d) {
@@ -3342,7 +3385,7 @@
       const when = it.closed_at ? vilnius(it.closed_at) : "";
       const why = [it.exit_reason, when].filter(Boolean).join(" · ");
       const cls = it.pnl_usd == null ? "ter" : it.pnl_usd >= 0 ? "green" : "red";
-      return `<${tag} class="row"${extra}><span class="main"><div class="t">${esc(it.name || "—")}</div>
+      return `<${tag} class="row"${extra}><span class="main"><div class="t">${esc(it.name || "—")}${stratPill(it.strategy)}</div>
         <div class="s wrap">${esc(why)}</div></span>
         <span class="v ${cls}">${it.pnl_usd != null ? moneyS(it.pnl_usd) : (it.pnl_sol != null ? ((it.pnl_sol >= 0 ? "+" : "−") + Math.abs(it.pnl_sol).toFixed(3) + " SOL") : "—")}${it.pnl_pct != null ? `<div class="s ${cls}" style="text-align:right">${pctS(it.pnl_pct)}</div>` : ""}</span></${tag}>`;
     };
@@ -4046,7 +4089,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=79", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=80", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();

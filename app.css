@@ -1193,6 +1193,12 @@ a.mixcard{color:inherit}
 
 /* v37: Mix chart restored above the 2x2 board; TP/SL handles; press-and-hold crosshair; bot coin page */
 .hero .mixgrid{margin:14px var(--s2) 0}
+.pill.stratp{background:rgba(120,160,255,.14);color:var(--blue);font-weight:700;font-size:11px;height:20px;padding:0 8px;letter-spacing:.02em;vertical-align:middle}
+.buylines{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px var(--s2) 0}
+.hero .buylines{margin:12px var(--s2) 0}
+.mixbook{margin-top:4px}
+.mixbook .mixgrid{margin-top:8px}
+.mixbook .buylines{margin:4px var(--s2) 0}
 .chartwrap,.chartwrap canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 canvas.linedrag{cursor:ns-resize}
 .chx-v,.chx-h{position:absolute;pointer-events:none;z-index:4;background:var(--text);opacity:.38}
