@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v78";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v79";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -1303,6 +1303,20 @@
   }
   const pctTxt = v => (+v).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "%";
   const pctPayload = v => { const w = Math.trunc(v), d = Math.round((v - w) * 10); return w + (d ? "p" + d : ""); };
+  function scanTargetBook() {
+    const b = S.scanBook || activeBook();
+    if (b === "PAPER" || b === "misses") return "paper";
+    return "live";
+  }
+  function setScanBook(book) {
+    S.scanBook = book;
+    try { sessionStorage.setItem("desk.scanbook", book); } catch (e) {}
+  }
+  function scanStartPayload(mint, sizePct) {
+    const bookBit = scanTargetBook() === "paper" ? "_paper" : "";
+    const sizeBit = sizePct != null ? "_" + pctPayload(sizePct) : "";
+    return "scan_" + mint + bookBit + sizeBit;
+  }
   function scanPctFor(mint) {
     S.scanPct = S.scanPct || {};
     if (S.scanPct[mint] === undefined) { try { const v = sessionStorage.getItem("desk.scanpct." + mint); S.scanPct[mint] = v ? +v : null; } catch (e) { S.scanPct[mint] = null; } }
@@ -1314,7 +1328,8 @@
   }
   function scanSizeLine(mint) {
     const v = scanPctFor(mint);
-    return `<div class="s scansize ${v != null ? "green" : "sec"}">Buy size: ${v != null ? esc(pctTxt(v)) + " of balance" : "bot default"}</div>`;
+    const of = scanTargetBook() === "paper" ? " of the paper stack" : " of the bot wallet";
+    return `<div class="s scansize ${v != null ? "green" : "sec"}">Buy size: ${v != null ? esc(pctTxt(v)) + of : "bot default"}</div>`;
   }
   function scanFormHtml(mint) {
     const pv = mint ? scanPctFor(mint) : null;
@@ -1334,6 +1349,7 @@
       const pp = parsePct((document.getElementById("scanpct") || {}).value);
       if (pp.err) { toast(pp.err); return; }
       setScanPct(ca, pp.pct);
+      setScanBook(activeBook());
       const target = "#/scan/" + encodeURIComponent(ca);
       if (route().name === "scan" && decodeURIComponent(route().arg || "") === ca) { render(); startScanPoll(ca); }
       else go(target);
@@ -1344,7 +1360,9 @@
     const form = `<div class="scanbox glass" style="margin:16px var(--g,16px)">
         <div class="sh" style="margin:0 0 8px;padding:0"><h2>Scan a coin</h2></div>
         ${scanFormHtml(mint)}
-        <div class="s sec" style="margin-top:8px">Full audit + score. Auto-buys if green (manual pick). Optional size: % of balance (1-100).</div>
+        <div class="s sec" style="margin-top:8px">${scanTargetBook() === "paper"
+          ? "Full audit + score. Auto-buys on the paper stack if green (manual pick). Optional size: % of the paper stack (1-100)."
+          : "Full audit + score. Auto-buys from the LIVE bot wallet if green (manual pick). Optional size: % of the bot wallet (1-100)."}</div>
         ${mint ? scanSizeLine(mint) : ""}
       </div>`;
     if (!mint) {
@@ -1354,11 +1372,13 @@
     const missing = S.missing[`scan/${mint}.json`];
     const link = a && safeUrl(a.link);
     const sizePct = scanPctFor(mint);
-    const start = tgLink("scan_" + mint + (sizePct != null ? "_" + pctPayload(sizePct) : "")) || tgLink("scan_" + mint);
+    const start = tgLink(scanStartPayload(mint, sizePct)) || tgLink(scanStartPayload(mint, null));
     if (!a && missing) {
       const html = backbar("Scan", "#/home") + form +
         `<div class="card gut" style="margin-top:16px"><div class="vt">Waiting for the desk</div>
-         <div class="vs">Scanning on the desk. If every hard check passes, the auto bot buys it (manual pick).</div>
+         <div class="vs">${scanTargetBook() === "paper"
+           ? "Scanning on the desk. If every hard check passes, the paper desk buys it with the paper stack (manual pick)."
+           : "Scanning on the desk. If every hard check passes, the LIVE auto bot buys it from the bot wallet (manual pick)."}</div>
          ${start ? `<a class="cta" href="${esc(start)}" target="_blank" rel="noopener">Scan now in Telegram</a>` : ""}
          ${link ? `<a class="cta" style="margin-top:8px" href="${esc(link)}" target="_blank" rel="noopener">Open</a>` : ""}
         </div>`;
@@ -1444,7 +1464,8 @@
   const requestedScan = {};
   async function requestScan(mint) {
     const pct = scanPctFor(mint);
-    const rk = mint + "|" + (pct == null ? "" : pct);
+    const book = scanTargetBook();
+    const rk = mint + "|" + (pct == null ? "" : pct) + "|" + book;
     if (!mint || requestedScan[rk] === "ok" || requestedScan[rk] === "ing") return;
     requestedScan[rk] = "ing";
     let tok = null;
@@ -1462,7 +1483,9 @@
       const j = await r.json();
       if (!j || !j.put) throw new Error("auth");
       const put = await fetch(j.put, { method: "PUT", headers: { "Content-Type": "application/json", "x-upsert": "true" },
-        body: JSON.stringify(pct == null ? { mint: mint, ts: Date.now() } : { mint: mint, ts: Date.now(), pct_of_balance: pct }) });
+        body: JSON.stringify(pct == null
+          ? { mint: mint, ts: Date.now(), book: book }
+          : { mint: mint, ts: Date.now(), pct_of_balance: pct, book: book }) });
       if (!put.ok) throw new Error("put");
       requestedScan[rk] = "ok";
       if (S.scanErr) delete S.scanErr[mint];
@@ -1687,24 +1710,36 @@
     if (!S.state) return loadingHome();
     const st = S.state, book = activeBook(), missesOn = book === "misses", autoBook = book === "live_auto" || book === "paper_bot", copyBot = book === "paper_bot", bk = bookSnap() || {};
     const bal = missesOn ? (st.misses || []).length : (bk.balance != null ? bk.balance : (autoBook ? null : st.balance));
-    const balUsd = copyBot ? (bk.value_usd != null && isFinite(bk.value_usd) ? +bk.value_usd : usdFromSol(bal, bk.sol_usd)) : null;
+    const balEur = autoBook && hasEur()
+      ? (solToEur(bal, bk.sol_usd) != null ? solToEur(bal, bk.sol_usd)
+        : (bk.value_usd != null && isFinite(bk.value_usd) ? usdToEur(+bk.value_usd) : null))
+      : null;
+    const balUsd = autoBook
+      ? (bk.value_usd != null && isFinite(bk.value_usd) ? +bk.value_usd : usdFromSol(bal, bk.sol_usd))
+      : null;
     const balTxt = missesOn ? String(bal)
-      : (copyBot && balUsd != null) ? money(balUsd)
+      : (balEur != null) ? fmtFiat(balEur)
+      : (autoBook && balUsd != null) ? money(balUsd)
       : (autoBook || bk._unit === "sol") ? (bal != null ? Number(bal).toFixed(4) + " SOL" : "—")
       : money(bal);
     const odo = missesOn ? { html: esc(String(bal)), roll: false } : odometer(balTxt);
     const today = missesOn ? null : (autoBook ? bk.today_pct : (bk.today_pct != null || (bk.balance != null) ? bk.today_pct : st.today_pct));
-    const todayPnlUsd = missesOn ? null : (autoBook
-      ? (bk.today_pnl_usd != null && isFinite(bk.today_pnl_usd) ? +bk.today_pnl_usd : usdFromSol(bk.today_pnl_sol, bk.sol_usd))
+    const todayPnlSol = autoBook ? bk.today_pnl_sol : null;
+    const todayPnlUsdRaw = missesOn ? null : (autoBook
+      ? ((bk.today_pnl_usd != null && isFinite(bk.today_pnl_usd) && !(Math.abs(+bk.today_pnl_usd) < 1e-9 && todayPnlSol != null && Math.abs(+todayPnlSol) > 0))
+          ? +bk.today_pnl_usd
+          : usdFromSol(bk.today_pnl_sol, bk.sol_usd))
       : (bk.today_pnl != null || (bk.balance != null) ? bk.today_pnl : st.today_pnl));
-    const todayPnlSol = (autoBook && !copyBot) ? bk.today_pnl_sol : null;
+    const todayPnlEur = autoBook && hasEur()
+      ? (solToEur(todayPnlSol, bk.sol_usd) != null ? solToEur(todayPnlSol, bk.sol_usd) : usdToEur(todayPnlUsdRaw))
+      : null;
     let todayCls = "sec", todayTxt = "—";
     if (!missesOn) {
-      const signSrc = today != null ? today : (todayPnlUsd != null ? todayPnlUsd : todayPnlSol);
+      const signSrc = today != null ? today : (todayPnlEur != null ? todayPnlEur : todayPnlUsdRaw);
       if (signSrc != null) todayCls = signSrc >= 0 ? "green" : "red";
       const bits = [];
-      if (todayPnlSol != null) bits.push((todayPnlSol >= 0 ? "+" : "") + Number(todayPnlSol).toFixed(4) + " SOL");
-      if (todayPnlUsd != null) bits.push((todayPnlUsd >= 0 ? "+" : "-") + money(Math.abs(todayPnlUsd)));
+      if (todayPnlEur != null) bits.push(fmtFiat(todayPnlEur, true));
+      else if (todayPnlUsdRaw != null) bits.push(fmtMoney(todayPnlUsdRaw, true));
       if (today != null) bits.push(sgn(today));
       if (bits.length) todayTxt = bits.join(" ").trim();
     }
@@ -1745,7 +1780,11 @@
       <div class="scanbox glass">
         <div class="sh" style="margin:0 0 8px;padding:0"><h2>Scan a coin</h2></div>
         ${scanFormHtml("")}
-        <div class="s sec" style="margin-top:8px">Full audit + score. Auto-buys if green (manual pick). Optional size: % of balance (1-100).</div>
+        <div class="s sec" style="margin-top:8px">${book === "PAPER" || book === "misses"
+          ? "Full audit + score. Auto-buys on the paper stack if green (manual pick). Optional size: % of the paper stack (1-100)."
+          : book === "live_auto"
+          ? "Full audit + score. Auto-buys from the LIVE bot wallet if green (manual pick). Optional size: % of the bot wallet (1-100)."
+          : "Full audit + score. Auto-buys if green (manual pick). Optional size: % of balance (1-100)."}</div>
       </div>
       ${missesOn ? "" : (book === "LIVE" ? `<div class="sh"><h2>Holdings</h2><span class="ter sm">${((bk.wallet && bk.wallet.holdings) || []).length || ""}</span></div>
       <div class="list glass">${((bk.wallet && bk.wallet.holdings) || []).length ? (bk.wallet.holdings).map(holdRow).join("") : `<div class="empty">${bk.wallet && bk.wallet.stale ? "Wallet sync stale" : "No holdings over $1"}</div>`}</div>`
@@ -1841,7 +1880,7 @@
     return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
   }
   function amtPair(solV, usdV) {
-    const fiatOnly = activeBook() === "paper_bot";
+    const fiatOnly = activeBook() === "paper_bot" || activeBook() === "live_auto";
     const usdTxt = usdV != null ? money(usdV)
       : (fiatOnly ? (solToEur(solV) != null ? fmtFiat(solToEur(solV)) : null) : null);
     const solTxt = solV != null ? solFmt(solV) : null;
@@ -1945,7 +1984,7 @@
       const bits = [];
       if (sold) bits.push("sold " + sold);
       if (real) bits.push("realized " + (f.realizedUsd != null ? esc(moneyS(f.realizedUsd))
-        : (activeBook() === "paper_bot" && solToEur(f.realizedSol) != null ? esc(fmtFiat(solToEur(f.realizedSol), true)) : esc(solSigned(f.realizedSol)))));
+        : ((activeBook() === "paper_bot" || activeBook() === "live_auto") && solToEur(f.realizedSol) != null ? esc(fmtFiat(solToEur(f.realizedSol), true)) : esc(solSigned(f.realizedSol)))));
       if (!bits.length) bits.push("partial sale");
       lines.push(bits.join(" · "));
     }
@@ -4007,7 +4046,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=78", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=79", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
