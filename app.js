@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v82";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v83";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -40,10 +40,10 @@
   // Home Screen apps on iPhone open the manifest start_url and have their own storage, so the start_url must carry d
   if (DP && !FIXTURE) { try {
     const root = new URL("./", location.href).href;
-    const m = { name: "Grok Bot", short_name: "Grok Bot", start_url: root + "#/home?d=" + encodeURIComponent(DP), scope: root,
-      display: "standalone", background_color: "#000000", theme_color: "#000000",
-      icons: [{ src: root + "icons/icon-192.png", sizes: "192x192", type: "image/png" }, { src: root + "icons/icon-512.png", sizes: "512x512", type: "image/png" },
-              { src: root + "icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }] };
+    const m = { name: "MoonDesk", short_name: "MoonDesk", start_url: root + "#/home?d=" + encodeURIComponent(DP), scope: root,
+      display: "standalone", background_color: "#0a0620", theme_color: "#0a0620",
+      icons: [{ src: root + "icons/icon-192.png?v=83", sizes: "192x192", type: "image/png" }, { src: root + "icons/icon-512.png?v=83", sizes: "512x512", type: "image/png" },
+              { src: root + "icons/apple-touch-icon.png?v=83", sizes: "180x180", type: "image/png" }] };
     const mf = document.getElementById("mf");
     if (mf) mf.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(m));
   } catch (e) {} }
@@ -1098,7 +1098,7 @@
     const unread = unreadCount() > 0;
     return `<div class="navbar">
       <a class="iconbtn" href="#/account" aria-label="Account"><span class="avatar">${esc((handle || "G")[0].toUpperCase())}</span></a>
-      <a class="title" href="#/agents">Grok Bot&nbsp;<span class="ter">›</span></a>
+      <a class="title" href="#/agents">MoonDesk&nbsp;<span class="ter">›</span></a>
       <button class="iconbtn" id="searchbtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
       <a class="iconbtn" href="#/activity" aria-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>${unread ? '<i class="dot"></i>' : ""}</a>
     </div>${extra || ""}`;
