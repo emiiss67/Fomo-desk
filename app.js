@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v83";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v84";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -42,8 +42,8 @@
     const root = new URL("./", location.href).href;
     const m = { name: "MoonDesk", short_name: "MoonDesk", start_url: root + "#/home?d=" + encodeURIComponent(DP), scope: root,
       display: "standalone", background_color: "#0a0620", theme_color: "#0a0620",
-      icons: [{ src: root + "icons/icon-192.png?v=83", sizes: "192x192", type: "image/png" }, { src: root + "icons/icon-512.png?v=83", sizes: "512x512", type: "image/png" },
-              { src: root + "icons/apple-touch-icon.png?v=83", sizes: "180x180", type: "image/png" }] };
+      icons: [{ src: root + "icons/icon-192.png?v=84", sizes: "192x192", type: "image/png" }, { src: root + "icons/icon-512.png?v=84", sizes: "512x512", type: "image/png" },
+              { src: root + "icons/apple-touch-icon.png?v=84", sizes: "180x180", type: "image/png" }] };
     const mf = document.getElementById("mf");
     if (mf) mf.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(m));
   } catch (e) {} }
@@ -1028,6 +1028,9 @@
         if (first || need("attention.json") || S.attention === undefined) {
           try { S.attention = await get("attention.json"); } catch (e) { if (e.status) S.attention = null; else throw e; }
         }
+        if (first || need("watch.json") || S.watch === undefined) {   // v84: coins smart entry is watching
+          try { S.watch = await get("watch.json"); } catch (e) { if (e.status) S.watch = null; else throw e; }
+        }
         if (wantDesk && (first || need("desk.json") || !S.desk)) {
           try { S.desk = await get("desk.json"); S.deskMissing = false; } catch (e) { if (e.status) S.deskMissing = true; else throw e; }
         }
@@ -1428,8 +1431,8 @@
         <div class="sh" style="margin:0 0 8px;padding:0"><h2>Scan a coin</h2></div>
         ${scanFormHtml(mint)}
         <div class="s sec" style="margin-top:8px">${scanTargetBook() === "paper"
-          ? "Full audit + score. Auto-buys on the paper stack if green (manual pick). Optional size: % of the paper stack (1-100)."
-          : "Full audit + score. Auto-buys from the LIVE bot wallet if green (manual pick). Optional size: % of the bot wallet (1-100)."}</div>
+          ? "Full audit + score. If green it watches the coin and buys a dip, or skips after a timeout (manual pick). Optional size: % of the paper stack (1-100)."
+          : "Full audit + score. If green it watches the coin and buys a dip from the LIVE bot wallet, or skips after a timeout (manual pick). Optional size: % of the bot wallet (1-100)."}</div>
         ${mint ? scanSizeLine(mint) : ""}
       </div>`;
     if (!mint) {
@@ -1565,7 +1568,7 @@
   function scanDone(a) {
     if (!a) return false;
     const b = a.buy;
-    if (!b || b.status === "pending") return false;
+    if (!b || b.status === "pending" || b.watching) return false;   // v84: a watched coin is not done yet
     return b.ok === true || b.ok === false || !!b.line || !!b.reason;
   }
   let scanPollTimer = null;
@@ -1577,8 +1580,9 @@
       if (route().name !== "scan" || decodeURIComponent(route().arg || "") !== mint) return;
       await requestScan(mint);
       try { await getOpt(`scan/${mint}.json`, S.scan, mint); render(); } catch (e) {}
-      if (scanDone(S.scan[mint]) || n++ > 60) return;
-      scanPollTimer = setTimeout(tick, 2000);
+      const watching = !!(S.scan[mint] && S.scan[mint].buy && S.scan[mint].buy.watching);
+      if (scanDone(S.scan[mint]) || n++ > (watching ? 900 : 60)) return;
+      scanPollTimer = setTimeout(tick, watching ? 6000 : 2000);
     };
     scanPollTimer = setTimeout(tick, 1500);
   }
@@ -1619,6 +1623,18 @@
       <span class="v"><span class="attscore" title="attention score">${esc(String(Math.round(c.score || 0)))}</span>
       ${pumpChip(c.pump_indicator)}
       ${c.p5 != null ? `<div class="pnl ${c.p5 >= 0 ? "green" : "red"}">${esc(sgn(c.p5, 1))} 5m</div>` : ""}</span></a>`;
+  }
+  function watchSection() {   // v84: manual scans the desk is watching for a dip
+    const w = S.watch;
+    if (!w || !(w.watching || []).length) return "";
+    const now = Date.now() / 1000;
+    const rows = w.watching.map(c => {
+      const left = Math.max(0, Math.round((c.ends - now) / 60));
+      const dd = c.drop_pct != null ? c.drop_pct + "% below the high" : "just started";
+      return `<a class="row" href="#/scan/${encodeURIComponent(c.mint)}"><span class="main"><div class="t">👀 ${esc(c.ticker || (c.mint || "").slice(0, 6))}</div>
+        <div class="s wrap">${esc((c.book || "").toUpperCase() + " · " + dd + " · " + left + " min left")}</div></span></a>`;
+    }).join("");
+    return `<div class="sh"><h2>Watching for a dip</h2><span class="ter sm">${w.watching.length}</span></div><div class="list glass">${rows}</div>`;
   }
   function attentionSection(n) {
     const a = S.attention;
@@ -1850,9 +1866,9 @@
         <div class="sh" style="margin:0 0 8px;padding:0"><h2>Scan a coin</h2></div>
         ${scanFormHtml("")}
         <div class="s sec" style="margin-top:8px">${book === "PAPER" || book === "misses"
-          ? "Full audit + score. Auto-buys on the paper stack if green (manual pick). Optional size: % of the paper stack (1-100)."
+          ? "Full audit + score. If green it watches the coin and buys a dip, or skips after a timeout (manual pick). Optional size: % of the paper stack (1-100)."
           : book === "live_auto"
-          ? "Full audit + score. Auto-buys from the LIVE bot wallet if green (manual pick). Optional size: % of the bot wallet (1-100)."
+          ? "Full audit + score. If green it watches the coin and buys a dip from the LIVE bot wallet, or skips after a timeout (manual pick). Optional size: % of the bot wallet (1-100)."
           : "Full audit + score. Auto-buys if green (manual pick). Optional size: % of balance (1-100)."}</div>
       </div>
       ${missesOn ? "" : (book === "LIVE" ? `<div class="sh"><h2>Holdings</h2><span class="ter sm">${((bk.wallet && bk.wallet.holdings) || []).length || ""}</span></div>
@@ -1860,6 +1876,7 @@
         : `<div class="sh"><h2>Open positions</h2><span class="ter sm">${openPositions().length || ""}</span></div>
       <div class="list glass">${openPositions().length ? openPositions().map(posRow).join("") : '<div class="empty">No open positions</div>'}</div>`)}
       ${missesOn ? "" : bookHistorySection()}
+      ${missesOn ? "" : watchSection()}
       ${missesOn ? "" : attentionSection(5)}
       <div class="sh"><h2>Agents · ${st.running} running</h2></div>
       <div class="carousel">${st.agents.map(agentCard).join("")}</div>
