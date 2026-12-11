@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v85";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v86";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -4005,6 +4005,32 @@
   const resUsd = v => v == null || !isFinite(v) ? "—" : "$" + resNum(v);
   const resPct = v => v == null || !isFinite(v) ? "—" : (v > 0 ? "+" : "") + Math.round(v) + "%";
   const resAgo = ts => { if (!ts) return ""; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+  // v86: Home Screen apps have their own storage and never see the Telegram link's t= code. Let the owner paste it.
+  function hasDeskToken() { try { return !!localStorage.getItem("desk.t"); } catch (e) { return false; } }
+  function tokenPasteHtml() {
+    return `<div class="card"><div style="font-weight:700">Connect this app to the desk</div>
+      <div class="s sec wrap" style="margin-top:4px">In Telegram send <b>/status</b> to the bot. Long-press the <b>Desk app</b> link under it, tap <b>Copy</b>, and paste it here. You only do this once. It also makes Scan and Hold work in this app.</div>
+      <form id="tokform" class="scanform" style="margin-top:10px">
+        <input id="tokin" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the Desk app link">
+        <button type="submit" class="mbtn" id="tokbtn">Save</button>
+      </form></div>`;
+  }
+  function bindTokenPaste(onDone) {
+    const f = document.getElementById("tokform");
+    if (!f) return;
+    f.onsubmit = e => {
+      e.preventDefault();
+      const raw = ((document.getElementById("tokin") || {}).value || "").trim();
+      const tm = raw.match(/[#?&]t=([^&\s#]+)/), dm = raw.match(/[#?&]d=([^&\s#]+)/);
+      if (!tm) { toast("That link has no access code. Copy the Desk app link from /status"); return; }
+      const d = dm ? decodeURIComponent(dm[1]).trim() : null;
+      if (d && DP && d !== DP) { toast("That link is for a different desk"); return; }
+      try { localStorage.setItem("desk.t", decodeURIComponent(tm[1]).trim()); } catch (err) { toast("Could not save on this phone"); return; }
+      const i = document.getElementById("tokin"); if (i) { i.value = ""; i.blur(); }
+      toast("Connected to the desk");
+      if (onDone) onDone(); else render();
+    };
+  }
   const RES_SENT = {};
   async function requestResearch(mint, force) {
     if (!force && RES_SENT[mint] && Date.now() - RES_SENT[mint] < 20000) return true;
@@ -4152,6 +4178,7 @@
     const mint = arg && parseCa(arg) && !/^0x/i.test(arg) ? arg : "";
     const after = () => {
       bindResearchForm();
+      bindTokenPaste();
       // load on our own too: the main poll only calls loadRoute once state.json is in
       if (!mint && S.researchIdx == null && !researchTab.idxBusy) {
         researchTab.idxBusy = true;
@@ -4167,7 +4194,7 @@
       if (again) again.onclick = () => runResearch(mint, true);
       view.querySelectorAll("[data-resmint]").forEach(b => b.onclick = e => { e.preventDefault(); go("#/research/" + encodeURIComponent(b.dataset.resmint)); });
     };
-    const top = navbar() + `<div style="margin:16px var(--g) 0">${researchFormHtml(mint)}</div>`;
+    const top = navbar() + `<div style="margin:16px var(--g) 0">${researchFormHtml(mint)}</div>` + (!mint && !hasDeskToken() ? tokenPasteHtml() : "");
     if (!mint) {
       const idx = Array.isArray(S.researchIdx) ? S.researchIdx : [];
       const col = { good: "green", avoid: "red" };
@@ -4181,7 +4208,8 @@
     const sentAt = (S.resSent && S.resSent[mint]) || 0;
     const err = S.resErr && S.resErr[mint];
     const working = sentAt && !err && !(a && a.ts && a.ts * 1000 >= sentAt - 5000 && (a.status === "done" || a.status === "error"));
-    if (err) return { html: top + `<div class="card"><div class="vt red" style="font-size:18px">Not sent</div><div class="s sec wrap" style="margin-top:4px">${esc(err)}</div></div>`, after };
+    if (err && !hasDeskToken()) return { html: top + tokenPasteHtml(), after() { after(); bindTokenPaste(() => runResearch(mint, true)); } };
+    if (err) return { html: top + `<div class="card"><div class="vt red" style="font-size:18px">Not sent</div><div class="s sec wrap" style="margin-top:4px">${esc(err)}</div><button class="mbtn ghost" id="resagain" style="margin-top:12px;width:100%">Try again</button></div>`, after };
     if (working) {
       const step = a && a.status === "working" && a.ts * 1000 >= sentAt - 5000 ? a.step : "Sending to the desk";
       const secs = Math.round((Date.now() - sentAt) / 1000);
@@ -4236,7 +4264,7 @@
 
     tickOffline();
     if (document.querySelector("canvas.inspecting, canvas.linedrag, canvas.holding")) return;
-    if (document.activeElement && ["tpin", "slin", "bottpin", "botslin", "scanin", "scanpct", "resin"].includes(document.activeElement.id)) return;
+    if (document.activeElement && ["tpin", "slin", "bottpin", "botslin", "scanin", "scanpct", "resin", "tokin"].includes(document.activeElement.id)) return;
     const r = route();
     view.classList.toggle("bottab", r.name === "bot");
     document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === r.name || ((r.name === "coin" || r.name === "audit" || r.name === "scan" || r.name === "hot" || r.name === "misses") && t.dataset.tab === "home") || (r.name === "report" && t.dataset.tab === "activity")));
@@ -4348,7 +4376,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=85", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=86", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();

@@ -1396,4 +1396,4 @@ button.row.hist-day.on{background:var(--card2)}
 .resspin{width:26px;height:26px;border-radius:13px;border:3px solid var(--card2);border-top-color:var(--accent,var(--green));animation:resspin .9s linear infinite;flex:0 0 26px}
 @keyframes resspin{to{transform:rotate(360deg)}}
 html[data-fx="calm"] .resspin{animation-duration:2s}
-#resform .mbtn{background:var(--green);color:var(--cta-text,#000);border:0;border-radius:12px;font-weight:700;font-size:15px}
+#resform .mbtn,#tokform .mbtn{background:var(--green);color:var(--cta-text,#000);border:0;border-radius:12px;font-weight:700;font-size:15px}
