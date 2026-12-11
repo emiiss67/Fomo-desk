@@ -9,7 +9,7 @@
   const SHOT = !!QS.get("shot");                             // one-shot render, no poll loop
   if (LOCAL) { const b = QS.get("book"); if (b) try { window.__seedBook = b; } catch (e) {} }
   const POLL_VISIBLE_S = 3, POLL_HIDDEN_S = 15, POLL_S = POLL_VISIBLE_S, MAX_BACKOFF = 60;
-  const APP_VERSION = "v84";   // bump with every app release (also index.html ?v= and sw.js CACHE)
+  const APP_VERSION = "v85";   // bump with every app release (also index.html ?v= and sw.js CACHE)
   const AGENTS = ["scanner", "auditor", "analyst", "executor", "risk"];
   const TITLE = { scanner: "Scanner", auditor: "Auditor", analyst: "Analyst", executor: "Executor", risk: "Risk", autobot: "Auto bot" };
   const agentTitle = a => (a && TITLE[a.name]) || (a && a.name) || "—";
@@ -49,7 +49,7 @@
   } catch (e) {} }
   const BASE = FIXTURE ? "/" + FIXTURE.replace(/[^\w-]/g, "") + "/" : (DP ? SUPA + encodeURIComponent(DP) + "/" : null);
 
-  const S = { tf: {}, chartOff: {}, chartSlot: 9, state: null, chart: null, account: null, activity: [], coin: {}, audit: {}, scan: {}, decisions: {},
+  const S = { tf: {}, chartOff: {}, chartSlot: 9, state: null, chart: null, account: null, activity: [], coin: {}, audit: {}, scan: {}, research: {}, researchIdx: null, decisions: {},
               reports: null, report: {}, missing: {}, err: false, lastGood: null, next: 0, range: "LIVE", search: "", showSearch: false,
               tpDraft: {}, tpPart: {}, slDraft: {}, slPart: {}, lineDraft: {}, book: null, strategies: null, stratMissing: false, stratBusy: null };
   const view = document.getElementById("view"), offline = document.getElementById("offline");
@@ -982,6 +982,11 @@
       await getOpt(`reports/${r.arg}.json`, S.report, r.arg);
     if (r.name === "scan" && r.arg && (ch(`scan/${r.arg}.json`) || !S.scan[r.arg]))
       await getOpt(`scan/${r.arg}.json`, S.scan, r.arg);
+    if (r.name === "research" && !r.arg && (ch("research/_index.json") || !S.researchIdx)) {
+      try { S.researchIdx = await get("research/_index.json"); } catch (e) { if (e.status) S.researchIdx = []; else throw e; }
+    }
+    if (r.name === "research" && r.arg && !S.research[r.arg] && !S.missing[`research/${r.arg}.json`])
+      await getOpt(`research/${r.arg}.json`, S.research, r.arg);
     if ((r.name === "strategies" || r.name === "home" || r.name === "desk") && (ch("strategies.json") || !S.strategies)) {
       try { S.strategies = await get("strategies.json"); S.stratMissing = false; } catch (e) { if (e.status) S.stratMissing = true; else throw e; }
     }
@@ -3994,6 +3999,201 @@
     S.stratBusy = null;
     render();
   }
+  // ---------- v85 Research tab: paste a CA, the desk gathers free data and a free AI writes a verdict ----------
+  // Research only: nothing here buys or sells. Same signed request path as Scan / Hold.
+  const resNum = v => v == null || !isFinite(v) ? "—" : v >= 1e9 ? (v / 1e9).toFixed(1) + "B" : v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? (v / 1e3).toFixed(v >= 1e4 ? 0 : 1) + "K" : String(Math.round(v));
+  const resUsd = v => v == null || !isFinite(v) ? "—" : "$" + resNum(v);
+  const resPct = v => v == null || !isFinite(v) ? "—" : (v > 0 ? "+" : "") + Math.round(v) + "%";
+  const resAgo = ts => { if (!ts) return ""; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
+  const RES_SENT = {};
+  async function requestResearch(mint, force) {
+    if (!force && RES_SENT[mint] && Date.now() - RES_SENT[mint] < 20000) return true;
+    RES_SENT[mint] = Date.now();
+    try { await deskRequest({ action: "research", mint }); return true; }
+    catch (e) { delete RES_SENT[mint]; S.resErr = S.resErr || {}; S.resErr[mint] = e && e.message === "token" ? "Open the latest Status link from Telegram so this app can talk to the desk." : "Could not reach the desk. Try again."; return false; }
+  }
+  let resPollTimer = null;
+  function startResearchPoll(mint, sentAt) {
+    clearTimeout(resPollTimer);
+    let n = 0;
+    const tick = async () => {
+      if (route().name !== "research" || decodeURIComponent(route().arg || "") !== mint) return;
+      try { await getOpt(`research/${mint}.json`, S.research, mint); } catch (e) {}
+      const a = S.research[mint];
+      const fresh = a && a.ts && a.ts * 1000 >= sentAt - 5000;
+      render();
+      if (fresh && (a.status === "done" || a.status === "error")) {
+        try { S.researchIdx = await get("research/_index.json"); } catch (e) {}
+        render();
+        return;
+      }
+      if (n++ > 75) { S.resErr = S.resErr || {}; S.resErr[mint] = "The desk did not answer in time. Is the bot running?"; render(); return; }
+      resPollTimer = setTimeout(tick, 2000);
+    };
+    resPollTimer = setTimeout(tick, 1500);
+  }
+  function researchFormHtml(mint) {
+    return `<div class="scanbox glass">
+        <div class="sh" style="margin:0 0 8px;padding:0"><h2>Research a coin</h2></div>
+        <form id="resform" class="scanform" action="#/research" method="get">
+          <input id="resin" name="ca" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a Solana CA" value="${esc(mint || "")}">
+          <button type="submit" class="mbtn" id="resbtn">Research</button>
+        </form>
+        <div class="s sec wrap" style="margin-top:8px">The desk checks the chart, holders, the dev wallet, the coin's X posts, X mentions, news and Telegram, then a free AI gives its opinion. Takes about a minute. Never buys or sells.</div>
+      </div>`;
+  }
+  function bindResearchForm() {
+    const form = document.getElementById("resform");
+    if (!form) return;
+    form.onsubmit = e => {
+      e.preventDefault();
+      const ca = parseCa((document.getElementById("resin") || {}).value);
+      if (!ca) { toast("Paste a coin contract address"); return; }
+      if (/^0x/i.test(ca)) { toast("Research works for Solana coins only"); return; }
+      const inp = document.getElementById("resin"); if (inp) inp.blur();
+      runResearch(ca, true);
+    };
+  }
+  async function runResearch(mint, force) {
+    if (S.resErr) delete S.resErr[mint];
+    const sentAt = Date.now();
+    S.resSent = S.resSent || {};
+    S.resSent[mint] = sentAt;
+    if (route().name !== "research" || decodeURIComponent(route().arg || "") !== mint) go("#/research/" + encodeURIComponent(mint));
+    else render();
+    const ok = await requestResearch(mint, force);
+    render();
+    if (ok) startResearchPoll(mint, sentAt);
+  }
+  function resVerdictHtml(ai) {
+    if (!ai || !ai.ok) return `<div class="card"><div class="vt" style="font-size:18px;font-weight:700">AI opinion unavailable</div><div class="s sec wrap" style="margin-top:4px">${esc((ai && ai.why) || "The free AI did not answer.")} The checks below are still real data.</div></div>`;
+    const col = { good: "var(--green)", mixed: "#f5a623", avoid: "var(--red)" }[ai.verdict] || "var(--sec)";
+    const word = { good: "Looks good", mixed: "Mixed", avoid: "Avoid" }[ai.verdict] || ai.verdict;
+    const bar = (lab, v, inv) => {
+      const c = v == null ? "var(--ter)" : (inv ? (v >= 7 ? "var(--red)" : v >= 4 ? "#f5a623" : "var(--green)") : (v >= 7 ? "var(--green)" : v >= 4 ? "#f5a623" : "var(--red)"));
+      return `<div class="resbar"><span class="sec">${lab}</span><span class="restrack"><i style="width:${v == null ? 0 : v * 10}%;background:${c}"></i></span><b>${v == null ? "—" : v}/10</b></div>`;
+    };
+    const li = (arr, cls) => (arr || []).map(x => `<li class="${cls}">${esc(x)}</li>`).join("");
+    return `<div class="card resverdict" style="border:1px solid color-mix(in srgb, ${col} 45%, transparent)">
+        <div class="resvhead"><span class="resdot" style="background:${col}"></span><span class="vt" style="color:${col}">${esc(word)}</span><span class="s ter" style="margin-left:auto">AI · free model</span></div>
+        ${ai.story ? `<div class="s wrap" style="margin-top:6px;font-weight:600">${esc(ai.story)}</div>` : ""}
+        ${ai.summary ? `<div class="s sec wrap" style="margin-top:6px">${esc(ai.summary)}</div>` : ""}
+        <div style="margin-top:10px">${bar("Viral", ai.viral)}${bar("Risk", ai.risk, true)}</div>
+        ${(ai.good && ai.good.length) || (ai.bad && ai.bad.length) ? `<ul class="reslist">${li(ai.good, "g")}${li(ai.bad, "b")}</ul>` : ""}
+        ${ai.buzz ? `<div class="s sec wrap" style="margin-top:8px"><b>Buzz:</b> ${esc(ai.buzz)}</div>` : ""}
+      </div>`;
+  }
+  function resTweetHtml(t) {
+    if (!t) return "";
+    if (!t.ok) return `<div class="restw"><div class="s sec wrap">${ext(t.url, esc(t.kind === "community" ? "X community" : "X link"), "")} · ${esc(t.why || "not readable")}</div></div>`;
+    if (t.kind === "profile") return `<div class="restw"><div class="s"><b>${ext(t.url, "@" + esc(t.author || "?"), "")}</b> <span class="sec">${esc(t.author_name || "")}</span></div>
+        <div class="s sec">${resNum(t.followers)} followers · ${resNum(t.posts)} posts${t.joined ? " · joined " + esc(String(t.joined).slice(4, 16)) : ""}</div>
+        ${t.bio ? `<div class="s wrap" style="margin-top:4px">${esc(t.bio)}</div>` : ""}</div>`;
+    const q = t.quoted ? `<div class="restq"><div class="s"><b>@${esc(t.quoted.author || "?")}</b> <span class="sec">${resNum(t.quoted.followers)} followers</span></div>
+        <div class="s wrap">${esc((t.quoted.text || "").slice(0, 220))}</div>
+        <div class="s sec">${resNum(t.quoted.views)} views · ${resNum(t.quoted.likes)} likes · ${resNum(t.quoted.reposts)} reposts</div></div>` : "";
+    return `<div class="restw"><div class="s"><b>${ext(t.url, "@" + esc(t.author || "?"), "")}</b> <span class="sec">${resNum(t.followers)} followers${t.ts ? " · " + resAgo(t.ts) : ""}</span></div>
+        <div class="s wrap" style="margin-top:4px">${esc((t.text || "").slice(0, 280))}</div>
+        <div class="s sec" style="margin-top:4px">${resNum(t.views)} views · ${resNum(t.likes)} likes · ${resNum(t.reposts)} reposts · ${resNum(t.replies)} replies</div>${q}</div>`;
+  }
+  function resKv(label, val, cls) { return `<div class="kv"><span class="sec">${esc(label)}</span><span class="${cls || ""}">${val}</span></div>`; }
+  function researchResultHtml(a) {
+    const m = a.market || {}, h = a.holders || {}, ck = a.checks || {}, own = a.own || {};
+    const L = a.links || {};
+    const linkBtn = (u, t) => safeUrl(u) ? `<a class="chip" href="${esc(safeUrl(u))}" target="_blank" rel="noopener">${esc(t)}</a>` : "";
+    const head = `<div class="coinhead" style="margin:14px var(--g) 0"><div class="cname">${logo(a.symbol || a.name || a.mint, a.image, 40)}<span>${esc(a.name || shortAddr(a.mint))}${a.symbol ? ` <span class="sec">$${esc(a.symbol)}</span>` : ""}</span></div>
+        <div class="s ter" style="margin-top:4px">${esc(shortAddr(a.mint))} · researched ${resAgo(a.ts)}${a.took_s ? " in " + Math.round(a.took_s) + "s" : ""}</div></div>`;
+    const links = `<div class="reslinks">${linkBtn(L.dexscreener, "Chart")}${linkBtn(L.pump, "pump.fun")}${linkBtn(L.twitter, "X")}${linkBtn(L.x_search, "Search X")}${linkBtn(L.telegram, "Telegram")}${linkBtn(L.website, "Website")}${linkBtn(L.rugcheck, "RugCheck")}</div>`;
+    const checks = (ck.good && ck.good.length) || (ck.bad && ck.bad.length) ? `<div class="sh"><h2>Quick checks</h2></div><div class="card"><ul class="reslist" style="margin:0">${(ck.good || []).map(x => `<li class="g">${esc(x)}</li>`).join("")}${(ck.bad || []).map(x => `<li class="b">${esc(x)}</li>`).join("")}</ul></div>` : "";
+    const chg = m.chg || {};
+    const market = m.ok ? `<div class="sh"><h2>Market</h2></div><div class="card">
+        ${resKv("Market cap", resUsd(m.mcap_usd))}
+        ${resKv("Liquidity", m.dex === "pumpfun" ? "pump.fun curve" : resUsd(m.liq_usd))}
+        ${resKv("Volume 1h / 24h", resUsd(m.vol_h1) + " / " + resUsd(m.vol_h24))}
+        ${resKv("Buys / sells 1h", (m.buys_h1 == null ? "—" : m.buys_h1) + " / " + (m.sells_h1 == null ? "—" : m.sells_h1))}
+        ${resKv("Price 5m · 1h · 24h", `<span class="${chg.m5 == null ? "ter" : chg.m5 >= 0 ? "green" : "red"}">${resPct(chg.m5)}</span> · <span class="${chg.h1 == null ? "ter" : chg.h1 >= 0 ? "green" : "red"}">${resPct(chg.h1)}</span> · <span class="${chg.h24 == null ? "ter" : chg.h24 >= 0 ? "green" : "red"}">${resPct(chg.h24)}</span>`)}
+        ${resKv("Age", m.age_min == null ? "—" : m.age_min < 90 ? Math.round(m.age_min) + " min" : m.age_min < 2880 ? Math.round(m.age_min / 60) + " h" : Math.round(m.age_min / 1440) + " days")}
+        ${m.boosts ? resKv("DexScreener boosts", String(m.boosts)) : ""}
+      </div>` : `<div class="card"><div class="s sec">Market: ${esc(m.why || "unavailable")}</div></div>`;
+    const holders = h.ok ? `<div class="sh"><h2>Holders &amp; dev</h2></div><div class="card">
+        ${resKv("Holders", h.holders == null ? "—" : Number(h.holders).toLocaleString())}
+        ${resKv("Top 10 own", h.top10_pct == null ? "—" : h.top10_pct + "%", (h.top10_pct || 0) >= 35 ? "red" : "")}
+        ${resKv("Dev holds", (h.dev_pct || 0) + "%" + (h.dev_sold_all ? " (sold all)" : ""), (h.dev_pct || 0) >= 5 ? "red" : "")}
+        ${h.dev_other_coins != null ? resKv("Dev's other coins", String(h.dev_other_coins), h.dev_other_coins >= 5 ? "red" : "") : ""}
+        ${resKv("Insider wallets", String(h.insiders || 0), h.insiders ? "red" : "")}
+        ${resKv("Mint / freeze power", (h.mint_authority ? "mint ON" : "mint off") + " · " + (h.freeze_authority ? "freeze ON" : "freeze off"), h.mint_authority || h.freeze_authority ? "red" : "green")}
+        ${(h.risks || []).map(r => `<div class="s wrap ${r.level === "danger" ? "red" : "sec"}" style="margin-top:4px">• ${esc(r.name)}${r.text ? " — " + esc(r.text) : ""}</div>`).join("")}
+      </div>` : `<div class="card"><div class="s sec">Holders: ${esc(h.why || "unavailable")}</div></div>`;
+    const tw = (a.tweets || []);
+    const xs = a.x_search || {};
+    const xTop = xs.ok && xs.top && xs.top.length ? xs.top.map(t => resTweetHtml(Object.assign({ ok: true, kind: "post" }, t))).join("") : "";
+    const xblock = `<div class="sh"><h2>X / Twitter</h2></div><div class="card">
+        ${tw.length ? tw.map(resTweetHtml).join("") : `<div class="s sec">The coin links no X post or profile.</div>`}
+        <div class="s ${xs.ok ? "" : "sec"} wrap" style="margin-top:8px">${xs.ok ? `<b>${xs.posts_1h}</b> X posts mention the CA in the last hour` : "CA mentions on X: " + esc(xs.why || "unavailable")}</div>
+        ${xTop}
+      </div>`;
+    const nw = a.news || {}, tg = a.telegram;
+    const news = `<div class="sh"><h2>News &amp; Telegram</h2></div><div class="card">
+        ${nw.ok ? (nw.items && nw.items.length ? nw.items.map(n => `<div class="resnews">${ext(n.url, esc(n.title), "")}<div class="s ter">${esc(n.source || "")}${n.when ? " · " + esc(String(n.when).slice(5, 16)) : ""}</div></div>`).join("") : `<div class="s sec">No news this week about “${esc(nw.query)}”.</div>`) : `<div class="s sec">News: ${esc(nw.why || "unavailable")}</div>`}
+        <div class="s ${tg && tg.ok ? "" : "sec"}" style="margin-top:8px">Telegram: ${tg ? (tg.ok ? resNum(tg.members) + " members" : esc(tg.why || "not readable")) : "no link"}</div>
+      </div>`;
+    const ownTr = (own.our_trades || []);
+    const ownb = `<div class="sh"><h2>Our desk</h2></div><div class="card">
+        ${resKv("Copy leader bought it", own.leader_buys ? "Yes (" + own.leader_buys + "x)" : "No", own.leader_buys ? "green" : "")}
+        ${resKv("Our bots traded it", ownTr.length ? ownTr.map(t => esc(t.mode + " " + (t.strategy || "") + " " + (t.status || ""))).join(", ") : "No")}
+        ${own.rec_trades ? resKv("Recorder saw", own.rec_trades + " trades · " + own.rec_traders + " wallets") : ""}
+      </div>`;
+    const desc = a.description ? `<div class="card"><div class="s sec">Description</div><div class="s wrap" style="margin-top:4px">${esc(a.description)}</div></div>` : "";
+    return head + links + resVerdictHtml(a.ai) + checks + market + holders + xblock + news + ownb + desc +
+      `<div class="gut" style="margin:14px var(--g) 0"><div class="s ter wrap">${esc(a.note || "")}</div>
+       <button class="mbtn ghost" id="resagain" style="margin-top:12px;width:100%">Research again</button></div><div class="spacer"></div>`;
+  }
+  function researchTab(arg) {
+    const mint = arg && parseCa(arg) && !/^0x/i.test(arg) ? arg : "";
+    const after = () => {
+      bindResearchForm();
+      // load on our own too: the main poll only calls loadRoute once state.json is in
+      if (!mint && S.researchIdx == null && !researchTab.idxBusy) {
+        researchTab.idxBusy = true;
+        get("research/_index.json").then(j => { S.researchIdx = j; }, e => { if (e.status) S.researchIdx = []; })
+          .finally(() => { researchTab.idxBusy = false; if (route().name === "research") render(); });
+      }
+      if (mint && !S.research[mint] && !S.missing[`research/${mint}.json`] && !(S.resSent && S.resSent[mint]) && researchTab.busy !== mint) {
+        researchTab.busy = mint;
+        getOpt(`research/${mint}.json`, S.research, mint).catch(() => {})
+          .finally(() => { researchTab.busy = null; if (route().name === "research") render(); });
+      }
+      const again = document.getElementById("resagain");
+      if (again) again.onclick = () => runResearch(mint, true);
+      view.querySelectorAll("[data-resmint]").forEach(b => b.onclick = e => { e.preventDefault(); go("#/research/" + encodeURIComponent(b.dataset.resmint)); });
+    };
+    const top = navbar() + `<div style="margin:16px var(--g) 0">${researchFormHtml(mint)}</div>`;
+    if (!mint) {
+      const idx = Array.isArray(S.researchIdx) ? S.researchIdx : [];
+      const col = { good: "green", avoid: "red" };
+      const rows = idx.map(r => `<a class="row" href="#/research/${esc(encodeURIComponent(r.mint))}" data-resmint="${esc(r.mint)}">
+          ${logo(r.symbol || r.name || r.mint, r.image, 32)}
+          <span class="main"><div class="t">${esc(r.name || shortAddr(r.mint))}${r.symbol ? ` <span class="sec">$${esc(r.symbol)}</span>` : ""}</div><div class="s">${resAgo(r.ts)}</div></span>
+          <span class="v"><div class="${col[r.verdict] || "sec"}" style="font-weight:700">${esc(r.verdict ? ({ good: "Good", mixed: "Mixed", avoid: "Avoid" }[r.verdict] || r.verdict) : "—")}</div><div class="s">${r.viral == null ? "" : "viral " + r.viral + "/10"}</div></span></a>`).join("");
+      return { html: top + (rows ? `<div class="sh"><h2>Recent research</h2></div><div class="list">${rows}</div>` : `<div class="gut" style="margin-top:16px"><div class="s sec wrap">Paste a coin's contract address above. Results stay here for later.</div></div>`), after };
+    }
+    const a = S.research[mint];
+    const sentAt = (S.resSent && S.resSent[mint]) || 0;
+    const err = S.resErr && S.resErr[mint];
+    const working = sentAt && !err && !(a && a.ts && a.ts * 1000 >= sentAt - 5000 && (a.status === "done" || a.status === "error"));
+    if (err) return { html: top + `<div class="card"><div class="vt red" style="font-size:18px">Not sent</div><div class="s sec wrap" style="margin-top:4px">${esc(err)}</div></div>`, after };
+    if (working) {
+      const step = a && a.status === "working" && a.ts * 1000 >= sentAt - 5000 ? a.step : "Sending to the desk";
+      const secs = Math.round((Date.now() - sentAt) / 1000);
+      return { html: top + `<div class="card resworking"><div class="resspin"></div><div><div style="font-weight:700">${esc(step)}…</div><div class="s sec">${secs}s · usually 30-60s</div></div></div>` +
+        (a && a.status === "done" ? `<div class="s ter" style="margin:14px var(--g) 0">Last result:</div>` + researchResultHtml(a) : ""), after };
+    }
+    if (a && a.status === "error") return { html: top + `<div class="card"><div class="vt red" style="font-size:18px">Research failed</div><div class="s sec wrap" style="margin-top:4px">${esc(a.error || "")}</div><button class="mbtn ghost" id="resagain" style="margin-top:12px;width:100%">Try again</button></div>`, after };
+    if (a && a.status === "done") return { html: top + researchResultHtml(a), after };
+    if (S.missing[`research/${mint}.json`]) return { html: top + `<div class="card"><div class="s sec wrap">Not researched yet.</div><button class="mbtn" id="resagain" style="margin-top:12px;width:100%">Research this coin</button></div>`, after };
+    return { html: top + `<div class="gut">${sk(34, "60%")}${sk(180, null, "margin-top:12px")}</div>`, after };
+  }
+
   function strategiesTab() {
     const body = S.strategies;
     if (!body) return navbar() + `<div class="gut" style="margin-top:12px">${S.stratMissing ? '<div class="list"><div class="empty">The desk hasn’t published strategies.json yet</div></div>' : sk(420, null, "border-radius:14px")}</div>`;
@@ -4036,7 +4236,7 @@
 
     tickOffline();
     if (document.querySelector("canvas.inspecting, canvas.linedrag, canvas.holding")) return;
-    if (document.activeElement && ["tpin", "slin", "bottpin", "botslin", "scanin", "scanpct"].includes(document.activeElement.id)) return;
+    if (document.activeElement && ["tpin", "slin", "bottpin", "botslin", "scanin", "scanpct", "resin"].includes(document.activeElement.id)) return;
     const r = route();
     view.classList.toggle("bottab", r.name === "bot");
     document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.tab === r.name || ((r.name === "coin" || r.name === "audit" || r.name === "scan" || r.name === "hot" || r.name === "misses") && t.dataset.tab === "home") || (r.name === "report" && t.dataset.tab === "activity")));
@@ -4057,6 +4257,7 @@
     try {
     const out = r.name === "bot" && r.arg ? botPosScreen(decodeURIComponent(r.arg)) : r.name === "bot" ? botTab()
       : r.name === "strategies" ? strategiesTab()
+      : r.name === "research" ? researchTab(r.arg && decodeURIComponent(r.arg))
       : r.name === "desk" ? deskTab() : r.name === "agents" ? agentsTab() : r.name === "activity" ? activityTab() : r.name === "account" ? accountTab()
       : r.name === "coin" && r.arg ? coinScreen(decodeURIComponent(r.arg)) : r.name === "audit" ? auditScreen(r.arg && decodeURIComponent(r.arg))
       : r.name === "scan" ? scanScreen(r.arg && decodeURIComponent(r.arg))
@@ -4147,7 +4348,7 @@
       swReload = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js?v=82", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
+    navigator.serviceWorker.register("sw.js?v=85", { updateViaCache: "none" }).then(reg => { try { reg.update(); } catch (e) {} }).catch(() => {});
   }
   render();
   if (BASE) poll();
